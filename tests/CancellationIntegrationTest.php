@@ -11,6 +11,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Swoole\Coroutine\{CanceledException, Channel, Socket};
+use Swoole\Coroutine\TimeoutException as CoroutineTimeoutException;
 
 final class CancellationIntegrationTest extends TestCase
 {
@@ -31,7 +32,7 @@ final class CancellationIntegrationTest extends TestCase
     }
 
     #[DataProvider('cancelledQueries')]
-    public function testCancelledQueryInvalidatesSession(string $mode, bool $compressed, bool $transaction, bool $throw): void
+    public function testCancelledQueryInvalidatesSession(string $mode, bool $compressed, bool $transaction, string $interruption): void
     {
         $this->connect($compressed);
         $connection = $this->client->mysqlClient();
@@ -46,8 +47,9 @@ final class CancellationIntegrationTest extends TestCase
         $notifications = 0;
         $this->client->onQuery(static function () use (&$notifications): void { $notifications++; });
         $finished = new Channel(1);
-        $target = Coroutine::create(function () use ($mode, $waitingStatement, $finished): void {
+        $target = Coroutine::create(function () use ($mode, $waitingStatement, $finished, $interruption): void {
             try {
+                if ($interruption === 'time_limit') { Coroutine::setTimeLimit(1); }
                 match ($mode) {
                     'text' => $this->client->rawQuery('SELECT SLEEP(4) AS pause, 99 AS value'),
                     'connection' => $this->client->mysqlClient()->query('SELECT SLEEP(4) AS pause, 99 AS value'),
@@ -63,11 +65,16 @@ final class CancellationIntegrationTest extends TestCase
             // 从服务端确认目标 SQL 已在执行，避免固定睡眠取消到 prepare 或业务代码。
             $this->waitUntilSleeping($connectionId);
         } finally {
-            $cancelled = $throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target);
+            if ($interruption !== 'time_limit') {
+                self::assertTrue($interruption === 'exception' ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+            }
         }
-        self::assertTrue($cancelled);
-        $error = $finished->pop(2.0);
-        self::assertInstanceOf($throw ? CanceledException::class : Exception::class, $error);
+        $error = $finished->pop(3.0);
+        self::assertInstanceOf(match ($interruption) {
+            'default' => Exception::class,
+            'exception' => CanceledException::class,
+            'time_limit' => CoroutineTimeoutException::class,
+        }, $error);
         self::assertNull($error->getPrevious());
         self::assertTrue($socket->isClosed());
         self::assertFalse($connection->isConnected());
@@ -111,23 +118,26 @@ final class CancellationIntegrationTest extends TestCase
 
     public static function cancelledQueries(): array
     {
+        $interruptions = [];
+        if (class_exists(CanceledException::class)) { $interruptions[] = 'exception'; }
+        if (class_exists(CoroutineTimeoutException::class)) { $interruptions[] = 'time_limit'; }
         $cases = [];
         foreach ([false, true] as $compressed) {
             $transport = $compressed ? 'compressed' : 'uncompressed';
-            $cases["{$transport} default cancellation"] = ['text', $compressed, false, false];
-            if (class_exists(CanceledException::class)) {
+            $cases["{$transport} default cancellation"] = ['text', $compressed, false, 'default'];
+            foreach ($interruptions as $interruption) {
                 foreach (['text', 'connection', 'builder', 'statement', 'text stream', 'prepared stream'] as $mode) {
-                    $cases["{$transport} {$mode}"] = [$mode, $compressed, false, true];
+                    $cases["{$transport} {$mode} {$interruption}"] = [$mode, $compressed, false, $interruption];
                 }
-                $cases["{$transport} transaction"] = ['text', $compressed, true, true];
-                $cases["{$transport} prepared transaction"] = ['statement', $compressed, true, true];
+                $cases["{$transport} transaction {$interruption}"] = ['text', $compressed, true, $interruption];
+                $cases["{$transport} prepared transaction {$interruption}"] = ['statement', $compressed, true, $interruption];
             }
         }
         return $cases;
     }
 
     #[DataProvider('businessWaits')]
-    public function testBusinessWaitCancellationKeepsSessionUsable(bool $compressed, bool $inCallback, bool $throw): void
+    public function testBusinessWaitCancellationKeepsSessionUsable(bool $compressed, bool $inCallback, string $interruption): void
     {
         $this->connect($compressed);
         $connection = $this->client->mysqlClient();
@@ -135,32 +145,38 @@ final class CancellationIntegrationTest extends TestCase
         $connectionId = $this->client->rawQuery('SELECT CONNECTION_ID() AS id')[0]['id'];
         $ready = new Channel(1);
         $finished = new Channel(1);
+        $wait = static function () use ($ready, $interruption): void {
+            if ($interruption === 'time_limit') { Coroutine::setTimeLimit(1); }
+            $ready->push(true);
+            (new Channel(1))->pop(10.0);
+        };
         if ($inCallback) {
-            $this->client->onQuery(static function ($result) use ($ready): void {
+            $this->client->onQuery(static function ($result) use ($wait): void {
                 self::assertSame([['value' => 17]], $result);
-                $ready->push(true);
-                (new Channel(1))->pop(10.0);
+                $wait();
             });
         }
-        $target = Coroutine::create(function () use ($inCallback, $ready, $finished): void {
+        $target = Coroutine::create(function () use ($inCallback, $wait, $finished): void {
             try {
                 self::assertSame([['value' => 17]], $this->client->query((new QueryBuilder())->raw('SELECT ? AS value', [17])));
-                if (!$inCallback) {
-                    $ready->push(true);
-                    (new Channel(1))->pop(10.0);
-                }
+                if (!$inCallback) { $wait(); }
                 $finished->push(null);
             } catch (\Throwable $error) { $finished->push($error); }
         });
         self::assertTrue($ready->pop(2.0));
-        $cancelled = new Channel(1);
-        \Swoole\Event::defer(static function () use ($cancelled, $target, $throw): void {
-            $cancelled->push($throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
-        });
-        self::assertTrue($cancelled->pop(2.0));
-        $error = $finished->pop(2.0);
-        if ($throw) { self::assertInstanceOf(CanceledException::class, $error); }
-        else { self::assertNull($error); }
+        if ($interruption !== 'time_limit') {
+            $cancelled = new Channel(1);
+            \Swoole\Event::defer(static function () use ($cancelled, $target, $interruption): void {
+                $cancelled->push($interruption === 'exception' ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+            });
+            self::assertTrue($cancelled->pop(2.0));
+        }
+        $error = $finished->pop(3.0);
+        if ($interruption === 'default') { self::assertNull($error); }
+        else {
+            self::assertInstanceOf($interruption === 'time_limit' ? CoroutineTimeoutException::class : CanceledException::class, $error);
+            self::assertNull($error->getPrevious());
+        }
         self::assertFalse($socket->isClosed());
         self::assertTrue($connection->isConnected());
         self::assertFalse($connection->isBusy());
@@ -178,9 +194,12 @@ final class CancellationIntegrationTest extends TestCase
         foreach ([false, true] as $compressed) {
             foreach ([false, true] as $inCallback) {
                 $name = ($compressed ? 'compressed ' : 'uncompressed ') . ($inCallback ? 'callback' : 'consumer');
-                $cases["{$name} default cancellation"] = [$compressed, $inCallback, false];
+                $cases["{$name} default cancellation"] = [$compressed, $inCallback, 'default'];
                 if (class_exists(CanceledException::class)) {
-                    $cases["{$name} exception cancellation"] = [$compressed, $inCallback, true];
+                    $cases["{$name} exception cancellation"] = [$compressed, $inCallback, 'exception'];
+                }
+                if (class_exists(CoroutineTimeoutException::class)) {
+                    $cases["{$name} execution time limit"] = [$compressed, $inCallback, 'time_limit'];
                 }
             }
         }

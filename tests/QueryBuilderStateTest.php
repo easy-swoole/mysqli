@@ -174,6 +174,10 @@ final class QueryBuilderStateTest extends TestCase
             fn(QueryBuilder $q) => $q->joinOn('users u', 'u.tenantId', 'r.tenantId'),
             fn(QueryBuilder $q) => $q->joinWhereGroup('users u', static fn(QueryBuilder $nested) => $nested->whereRaw('u.active = ?', [2])->whereColumn('u.tenantId', 'r.tenantId')),
             fn(QueryBuilder $q) => $q->joinOrWhereGroup('users u', static fn(QueryBuilder $nested) => $nested->where('u.active', 2)),
+            fn(QueryBuilder $q) => $q->joinOn('users u', 'u.tenantId', 'r.tenantId')
+                ->joinWhereGroup('users u', static fn(QueryBuilder $nested) => $nested->where('u.active', 2)->orWhere('u.role', 'staff'))
+                ->joinOrOn('users u', 'u.ownerId', 'r.ownerId')
+                ->joinOrWhereGroup('users u', static fn(QueryBuilder $nested) => $nested->where('u.public', true)),
         ];
         foreach ($helpers as $helper) {
             $original = $base();

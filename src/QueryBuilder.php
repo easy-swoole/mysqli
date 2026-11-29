@@ -362,10 +362,7 @@ class QueryBuilder
     public function joinOn(string $table, string $first, string $second, ComparisonOperator|string $operator = '=', ConditionConjunction|string $cond = 'AND'): QueryBuilder
     {
         $index = $this->joinIndex($table);
-        $conditions = $this->pending['joins'][$index]['on'];
-        $this->addColumnCondition($conditions, $first, $second, $operator, $cond, true);
-        $this->pending['joins'][$index]['on'] = $conditions;
-        return $this;
+        return $this->addColumnCondition($this->pending['joins'][$index]['on'], $first, $second, $operator, $cond, true);
     }
 
     public function joinOrOn(string $table, string $first, string $second, ComparisonOperator|string $operator = '='): QueryBuilder
@@ -964,10 +961,7 @@ class QueryBuilder
     private function addJoinGroup(string $table, callable $callback, string $concat): QueryBuilder
     {
         $index = $this->joinIndex($table);
-        $conditions = $this->pending['joins'][$index]['on'];
-        $this->addConditionGroup($conditions, $callback, $concat, 'whereConditions', 'ON', true);
-        $this->pending['joins'][$index]['on'] = $conditions;
-        return $this;
+        return $this->addConditionGroup($this->pending['joins'][$index]['on'], $callback, $concat, 'whereConditions', 'ON', true);
     }
 
     private function addConditionGroup(array &$conditions, callable $callback, string $concat, string $source, string $label, bool $on = false): QueryBuilder

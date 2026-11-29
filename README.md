@@ -181,7 +181,9 @@ $config->getTlsVersions(); // 始终返回字符串数组，例如 ['TLSv1.2', '
 
 通过 `Swoole\Coroutine::cancel($cid, true)` 取消正在等待 MySQL 收发的协程时，驱动关闭连接、使当前会话失效，并将原始 `Swoole\Coroutine\CanceledException` 继续抛给调用方。预处理语句清理不会向已失效的会话发送关闭命令。已确认处于事务中的连接保留事务丢失标记，恢复时须先 `close()`，再 `connect()`。默认的 `cancel($cid)` 仍按 Socket 返回的 I/O 失败处理。
 
-查询完成后，在业务等待中取消协程不会因此关闭已完成查询的连接。流式结果尚未读取完整时仍占用连接，提前结束结果流会关闭连接。取消查询等待无法确定服务端写入是否已经完成，驱动不会自动重试或重放 SQL。
+Swoole 支持 `Coroutine::setTimeLimit()` 时，协程执行时限在 MySQL 收发期间触发的原生 `Swoole\Coroutine\TimeoutException` 使用同一套会话失效清理，并原样向外抛出。它与 mysqli 查询超时使用的 `EasySwoole\Mysqli\Exception\TimeoutException` 是不同的异常类型。
+
+查询完成后，在业务等待或查询成功回调中取消协程、触发协程执行时限，不会因此关闭已完成查询的连接。流式结果尚未读取完整时仍占用连接，提前结束结果流会关闭连接。取消或中断查询等待无法确定服务端写入是否已经完成，驱动不会自动重试或重放 SQL。
 
 服务端发送空闲断线错误时，客户端关闭本地连接，并通过 `Connection::errno` 和 `Connection::error` 保留错误码 `4031` 及消息。下一次显式 `connect()` 建立新会话时清除旧错误。
 
@@ -614,6 +616,7 @@ $builder->join('users u', 'u.id=o.userId', 'LEFT')
 - 先调用对应的 `join()`，再追加 ON 字段比较。两个字段遵循 `whereColumn()` 的引用规则。
 - `$table` 与 `join()` 中的表名、别名写法保持一致；JOIN 子查询使用其别名定位。表前缀由构造器沿用现有规则处理，不手动重复添加。
 - `joinOrOn($table, $first, $second, $operator = '=')` 追加 OR。需要与常量值比较时使用 `joinWhere()`；需要括号时使用下面的 ON 分组。
+- 同一个 JOIN 可以连续追加字段比较、值条件和条件组，条件按调用顺序保留，绑定参数按 SQL 中的出现顺序保存。
 - 仅适用于 ON JOIN；初始条件为 `USING(...)` 的 JOIN 不能再追加 `joinOn()`、`joinWhere()` 或 ON 分组，否则会报错。需要追加条件时从 `join()` 开始就使用 ON 条件。
 
 - `$operator` / `$cond` 同样接受 `ComparisonOperator` / `ConditionConjunction`，例如 `joinOn('users u', 'u.tenantId', 'o.tenantId', ComparisonOperator::Equal, ConditionConjunction::And)`；OR 版本接受比较枚举，严格范围与 `whereColumn()` 相同。

@@ -18,7 +18,7 @@ final class ProtocolPayloadTest extends TestCase
     #[DataProvider('packetParts')]
     public function testPayloadPartsPreserveBytesAcrossChunkBoundaries(array $parts, int $limit, array $expected): void
     {
-        $chunks = iterator_to_array(PacketPayload::chunks($parts, $limit), false);
+        $chunks = iterator_to_array(PacketPayload::packetChunks($parts, $limit), false);
         self::assertSame($expected, $chunks);
         self::assertSame(implode('', $parts), implode('', $chunks));
     }
@@ -26,9 +26,9 @@ final class ProtocolPayloadTest extends TestCase
     public static function packetParts(): array
     {
         return [
-            'empty' => [[], 4, []],
-            'empty strings' => [['', ''], 4, []],
-            'exact boundary' => [['ab', 'cd'], 4, ['abcd']],
+            'empty' => [[], 4, ['']],
+            'empty strings' => [['', ''], 4, ['']],
+            'exact boundary' => [['ab', 'cd'], 4, ['abcd', '']],
             'multiple boundaries' => [['a', 'bcdef', 'ghi'], 4, ['abcd', 'efgh', 'i']],
             'binary and empty parts' => [["\0\xff", '', "\x01\x02\x03"], 2, ["\0\xff", "\x01\x02", "\x03"]],
         ];
@@ -55,7 +55,7 @@ final class ProtocolPayloadTest extends TestCase
     public function testInvalidChunkSizeIsRejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        iterator_to_array(PacketPayload::chunks(['x'], 0));
+        iterator_to_array(PacketPayload::packetChunks(['x'], 0));
     }
 
     public function testParameterEncodingPreservesNullBitmapTypesAndBinaryValues(): void

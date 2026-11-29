@@ -2149,7 +2149,7 @@
             "final": true,
             "abstract": false,
             "methods": {
-                "chunks": {
+                "packetChunks": {
                     "visibility": "public",
                     "static": true,
                     "final": false,

@@ -12,13 +12,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Swoole\Coroutine\{CanceledException, Channel, Socket};
+use Swoole\Coroutine\TimeoutException as CoroutineTimeoutException;
 
 final class CancellationTest extends TestCase
 {
     use FakeMysqlServer;
 
     #[DataProvider('interruptedResponses')]
-    public function testCancellationClosesIncompleteResponse(bool $prepared, bool $compressed, int $fragmentLength, bool $throw): void
+    public function testCancellationClosesIncompleteResponse(bool $prepared, bool $compressed, int $fragmentLength, string $mode): void
     {
         $ready = new Channel(1);
         [$client, $done, $config] = $this->fakeServer(static function (Socket $listener) use ($ready, $prepared, $compressed, $fragmentLength): void {
@@ -47,26 +48,27 @@ final class CancellationTest extends TestCase
             }
             $ready->push(true);
             // 会话失效后应直接收到 EOF，不能收到语句关闭或下一条命令。
-            self::assertPeerClosed($peer);
+            self::assertPeerClosed($peer, 3.0);
             $peer->close();
         });
         $config->setCompress($compressed);
+        $config->setTimeout(5.0);
         $notifications = 0;
         $client->onQuery(static function () use (&$notifications): void { $notifications++; });
         $client->connect();
         $connection = $client->mysqlClient();
         $socket = $this->socket($connection);
         try {
-            $error = $this->cancelWhenReady($ready, static function () use ($client, $prepared): void {
+            $error = $this->interruptWhenReady($ready, static function () use ($client, $prepared): void {
                 if ($prepared) { $client->query((new QueryBuilder())->raw('SELECT 99 AS value')); }
                 else { $client->rawQuery('SELECT 99 AS value'); }
-            }, $throw);
-            if ($throw) {
-                self::assertInstanceOf(CanceledException::class, $error);
-                self::assertNull($error->getPrevious());
-            } else {
-                self::assertInstanceOf(Exception::class, $error);
-            }
+            }, $mode);
+            self::assertInstanceOf(match ($mode) {
+                'default' => Exception::class,
+                'exception' => CanceledException::class,
+                'time_limit' => CoroutineTimeoutException::class,
+            }, $error);
+            self::assertNull($error->getPrevious());
             self::assertTrue($socket->isClosed());
             self::assertFalse($connection->isConnected());
             self::assertFalse($connection->isBusy());
@@ -84,20 +86,30 @@ final class CancellationTest extends TestCase
 
     public static function interruptedResponses(): array
     {
-        $cases = [
-            'text waiting' => [false, false, 0, true],
-            'text partial header' => [false, false, 2, true],
-            'text partial body' => [false, false, 6, true],
-            'prepared waiting' => [true, false, 0, true],
-            'prepared partial header' => [true, false, 2, true],
-            'prepared partial body' => [true, false, 6, true],
-            'compressed text partial header' => [false, true, 3, true],
-            'compressed text partial body' => [false, true, 9, true],
-            'compressed prepared partial header' => [true, true, 3, true],
-            'compressed prepared partial body' => [true, true, 9, true],
-            'default cancellation' => [false, false, 0, false],
-        ];
-        return array_filter($cases, static fn(array $case): bool => !$case[3] || class_exists(CanceledException::class));
+        $cases = ['default cancellation' => [false, false, 0, 'default']];
+        if (class_exists(CanceledException::class)) {
+            $cases += [
+                'text waiting' => [false, false, 0, 'exception'],
+                'text partial header' => [false, false, 2, 'exception'],
+                'text partial body' => [false, false, 6, 'exception'],
+                'prepared waiting' => [true, false, 0, 'exception'],
+                'prepared partial header' => [true, false, 2, 'exception'],
+                'prepared partial body' => [true, false, 6, 'exception'],
+                'compressed text partial header' => [false, true, 3, 'exception'],
+                'compressed text partial body' => [false, true, 9, 'exception'],
+                'compressed prepared partial header' => [true, true, 3, 'exception'],
+                'compressed prepared partial body' => [true, true, 9, 'exception'],
+            ];
+        }
+        if (class_exists(CoroutineTimeoutException::class)) {
+            $cases += [
+                'text time limit partial header' => [false, false, 2, 'time_limit'],
+                'prepared time limit partial body' => [true, false, 6, 'time_limit'],
+                'compressed text time limit partial body' => [false, true, 9, 'time_limit'],
+                'compressed prepared time limit partial header' => [true, true, 3, 'time_limit'],
+            ];
+        }
+        return $cases;
     }
 
     #[DataProvider('cancellationModes')]
@@ -118,7 +130,7 @@ final class CancellationTest extends TestCase
         $connection = $client->mysqlClient();
         $client->rawQuery('BEGIN');
         self::assertTrue($connection->inTransaction());
-        $error = $this->cancelWhenReady($ready, static fn() => $client->rawQuery('SELECT 99'), $throw);
+        $error = $this->interruptWhenReady($ready, static fn() => $client->rawQuery('SELECT 99'), $throw ? 'exception' : 'default');
         self::assertInstanceOf($throw ? CanceledException::class : Exception::class, $error);
         self::assertFalse($connection->isConnected());
         self::assertTrue($connection->isTransactionLost());
@@ -165,9 +177,17 @@ final class CancellationTest extends TestCase
         });
         self::assertTrue($ready->pop(1.0));
         $socket = $this->socket($connection);
-        self::assertTrue($throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+        $cancelled = new Channel(1);
+        // 让建连协程进入握手读取后再取消，避免取消到 TCP 建连阶段。
+        \Swoole\Event::defer(static function () use ($cancelled, $target, $throw): void {
+            $cancelled->push($throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+        });
+        self::assertTrue($cancelled->pop(1.0));
         $error = $finished->pop(1.0);
         self::assertInstanceOf($throw ? CanceledException::class : Exception::class, $error);
+        if (!$throw) {
+            self::assertStringContainsString($phase === 'tls' ? 'TLS handshake' : $phase, $error->getMessage());
+        }
         self::assertNull($error->getPrevious());
         self::assertTrue($socket->isClosed());
         self::assertFalse($connection->isConnected());
@@ -226,10 +246,10 @@ final class CancellationTest extends TestCase
     }
 
     #[DataProvider('streamPhases')]
-    public function testStreamingCancellationClosesTransport(bool $prepared, bool $readingRows, bool $throw): void
+    public function testStreamingCancellationClosesTransport(bool $prepared, bool $readingRows, string $mode): void
     {
         $ready = new Channel(1);
-        [$client, $done] = $this->fakeServer(static function (Socket $listener) use ($prepared, $readingRows, $ready): void {
+        [$client, $done, $config] = $this->fakeServer(static function (Socket $listener) use ($prepared, $readingRows, $ready): void {
             $peer = $listener->accept(1.0);
             self::acceptSession($peer);
             if ($prepared) {
@@ -243,14 +263,15 @@ final class CancellationTest extends TestCase
             } else {
                 $ready->push(true);
             }
-            self::assertSame('', $peer->recvAll(1, 1.0));
+            self::assertPeerClosed($peer, 3.0);
             $peer->close();
         });
+        $config->setTimeout(5.0);
         $client->connect();
         $connection = $client->mysqlClient();
         $socket = $this->socket($connection);
         $result = null;
-        $operation = static function () use ($client, $prepared, $readingRows, $throw, &$result): void {
+        $operation = static function () use ($client, $prepared, $readingRows, $mode, &$result): void {
             $result = $prepared
                 ? $client->iterate((new QueryBuilder())->raw('SELECT 1 AS value'))
                 : $client->rawIterate('SELECT 1 AS value');
@@ -258,14 +279,22 @@ final class CancellationTest extends TestCase
             $iterator->rewind();
             if ($readingRows) {
                 self::assertSame(['value' => 1], $iterator->current());
-                $target = Coroutine::getCid();
-                // 下一次调度发生在读取第二行时，避免依赖固定睡眠制造取消时序。
-                \Swoole\Event::defer(static fn() => $throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+                if ($mode === 'time_limit') {
+                    Coroutine::setTimeLimit(1);
+                } else {
+                    $target = Coroutine::getCid();
+                    // 下一次调度发生在读取第二行时，避免依赖固定睡眠制造取消时序。
+                    \Swoole\Event::defer(static fn() => $mode === 'exception' ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+                }
                 $iterator->next();
             }
         };
-        $error = $readingRows ? $this->runUntilException($operation) : $this->cancelWhenReady($ready, $operation, $throw);
-        self::assertInstanceOf($throw ? CanceledException::class : Exception::class, $error);
+        $error = $readingRows ? $this->runUntilException($operation) : $this->interruptWhenReady($ready, $operation, $mode);
+        self::assertInstanceOf(match ($mode) {
+            'default' => Exception::class,
+            'exception' => CanceledException::class,
+            'time_limit' => CoroutineTimeoutException::class,
+        }, $error);
         self::assertNull($error->getPrevious());
         self::assertTrue($socket->isClosed());
         self::assertFalse($connection->isConnected());
@@ -282,24 +311,26 @@ final class CancellationTest extends TestCase
     public static function streamPhases(): array
     {
         $cases = [];
-        foreach (self::cancellationModes() as $name => [$throw]) {
+        foreach (self::businessWaitModes() as $name => [$mode]) {
             foreach (['text header' => [false, false], 'prepared header' => [true, false],
                 'text row' => [false, true], 'prepared row' => [true, true]] as $phase => $arguments) {
-                $cases["{$phase} {$name}"] = [...$arguments, $throw];
+                $cases["{$phase} {$name}"] = [...$arguments, $mode];
             }
         }
         return $cases;
     }
 
-    #[DataProvider('cancellationModes')]
-    public function testCancellationDuringBusinessWaitKeepsCompletedSessionUsable(bool $throw): void
+    #[DataProvider('businessWaitModes')]
+    public function testCancellationDuringBusinessWaitKeepsCompletedSessionUsable(string $mode): void
     {
         $ready = new Channel(1);
-        [$client, $done] = $this->fakeServer(static function (Socket $listener): void {
+        $resume = new Channel(1);
+        [$client, $done] = $this->fakeServer(static function (Socket $listener) use ($resume): void {
             $peer = $listener->accept(1.0);
             self::acceptSession($peer);
             self::receivePacket($peer);
             self::sendPacket($peer, self::ok(), 1);
+            self::assertTrue($resume->pop(3.0));
             self::assertSame("\x03SELECT 99 AS value", self::receivePacket($peer)[1]);
             self::sendResultHeader($peer, 'value', 8, false);
             self::sendPacket($peer, "\x0299", 4);
@@ -310,16 +341,20 @@ final class CancellationTest extends TestCase
         $client->connect();
         $connection = $client->mysqlClient();
         $socket = $this->socket($connection);
-        $error = $this->cancelWhenReady($ready, static function () use ($client, $ready): void {
+        $error = $this->interruptWhenReady($ready, static function () use ($client, $ready): void {
             self::assertTrue($client->rawQuery('SET @cancellation_probe = 1'));
             $ready->push(true);
             // 使用独立的业务通道等待，取消不涉及 MySQL Socket。
             (new Channel(1))->pop(10.0);
-        }, $throw);
-        if ($throw) { self::assertInstanceOf(CanceledException::class, $error); }
-        else { self::assertNull($error); }
+        }, $mode);
+        if ($mode === 'default') { self::assertNull($error); }
+        else {
+            self::assertInstanceOf($mode === 'time_limit' ? CoroutineTimeoutException::class : CanceledException::class, $error);
+            self::assertNull($error->getPrevious());
+        }
         self::assertFalse($socket->isClosed());
         self::assertTrue($connection->isConnected());
+        $resume->push(true);
         self::assertSame([['value' => 99]], $client->rawQuery('SELECT 99 AS value'));
         $client->close();
         $this->assertServerCompleted($done);
@@ -332,15 +367,23 @@ final class CancellationTest extends TestCase
         return $modes;
     }
 
+    public static function businessWaitModes(): array
+    {
+        $cases = ['default cancellation' => ['default']];
+        if (class_exists(CanceledException::class)) { $cases['exception cancellation'] = ['exception']; }
+        if (class_exists(CoroutineTimeoutException::class)) { $cases['execution time limit'] = ['time_limit']; }
+        return $cases;
+    }
+
     private function socket(Connection $connection): Socket
     {
         $stream = (new \ReflectionProperty(Connection::class, 'stream'))->getValue($connection);
         return (new \ReflectionProperty(PacketStream::class, 'socket'))->getValue($stream);
     }
 
-    private static function assertPeerClosed(Socket $peer): void
+    private static function assertPeerClosed(Socket $peer, float $timeout = 1.0): void
     {
-        $data = $peer->recvAll(1, 1.0);
+        $data = $peer->recvAll(1, $timeout);
         if ($data === false) {
             // 关闭时若还有未读数据，TCP 对端可能收到 RST。
             self::assertSame(SOCKET_ECONNRESET, $peer->errCode);
@@ -349,20 +392,25 @@ final class CancellationTest extends TestCase
         }
     }
 
-    private function cancelWhenReady(Channel $ready, callable $operation, bool $throw = true): ?\Throwable
+    private function interruptWhenReady(Channel $ready, callable $operation, string $mode = 'exception'): ?\Throwable
     {
         $finished = new Channel(1);
-        $target = Coroutine::create(static function () use ($operation, $finished): void {
-            try { $operation(); $finished->push(null); }
-            catch (\Throwable $error) { $finished->push($error); }
+        $target = Coroutine::create(static function () use ($operation, $finished, $mode): void {
+            try {
+                if ($mode === 'time_limit') { Coroutine::setTimeLimit(1); }
+                $operation();
+                $finished->push(null);
+            } catch (\Throwable $error) { $finished->push($error); }
         });
         self::assertTrue($ready->pop(1.0));
-        $cancelled = new Channel(1);
-        \Swoole\Event::defer(static function () use ($cancelled, $target, $throw): void {
-            $cancelled->push($throw ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
-        });
-        self::assertTrue($cancelled->pop(1.0));
-        $error = $finished->pop(1.0);
+        if ($mode !== 'time_limit') {
+            $cancelled = new Channel(1);
+            \Swoole\Event::defer(static function () use ($cancelled, $target, $mode): void {
+                $cancelled->push($mode === 'exception' ? Coroutine::cancel($target, true) : Coroutine::cancel($target));
+            });
+            self::assertTrue($cancelled->pop(1.0));
+        }
+        $error = $finished->pop(3.0);
         if ($error !== null) { self::assertInstanceOf(\Throwable::class, $error); }
         return $error;
     }
@@ -374,7 +422,7 @@ final class CancellationTest extends TestCase
             try { $operation(); $finished->push(null); }
             catch (\Throwable $error) { $finished->push($error); }
         });
-        $error = $finished->pop(1.0);
+        $error = $finished->pop(3.0);
         self::assertInstanceOf(\Throwable::class, $error);
         return $error;
     }
