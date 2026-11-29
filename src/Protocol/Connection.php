@@ -11,6 +11,7 @@ use EasySwoole\Mysqli\Exception\Exception;
 use EasySwoole\Mysqli\Exception\ProtocolException;
 use EasySwoole\Mysqli\Exception\TimeoutException;
 use EasySwoole\Mysqli\Exception\UnsupportedOperationException;
+use Swoole\Coroutine\CanceledException;
 
 final class Connection
 {
@@ -610,7 +611,9 @@ final class Connection
             return;
         }
         // 握手完成前的失败也要关闭传输，包括服务端拒绝认证且尚未断开时。
+        // 协议操作被取消时响应可能未读完，必须使会话失效后再向外传播原异常。
         if (!$this->state->isConnected() || $error instanceof ProtocolException
+            || $error instanceof CanceledException
             || ($error instanceof TimeoutException && $this->stream->writeAttempts() !== $writeAttempts)) {
             $this->invalidateConnection();
         }

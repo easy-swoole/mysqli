@@ -179,6 +179,10 @@ $config->getTlsVersions(); // 始终返回字符串数组，例如 ['TLSv1.2', '
 
 断线后，后续命令会报错。事务外可显式调用 `connect()`，在当前 `Connection` 对象上建立新会话。新会话使用 `Config` 指定的数据库，若需要切换数据库或设置会话参数，应在新会话上重新执行。失败的 SQL 由调用方决定是否重试。
 
+通过 `Swoole\Coroutine::cancel($cid, true)` 取消正在等待 MySQL 收发的协程时，驱动关闭连接、使当前会话失效，并将原始 `Swoole\Coroutine\CanceledException` 继续抛给调用方。预处理语句清理不会向已失效的会话发送关闭命令。已确认处于事务中的连接保留事务丢失标记，恢复时须先 `close()`，再 `connect()`。默认的 `cancel($cid)` 仍按 Socket 返回的 I/O 失败处理。
+
+查询完成后，在业务等待中取消协程不会因此关闭已完成查询的连接。流式结果尚未读取完整时仍占用连接，提前结束结果流会关闭连接。取消查询等待无法确定服务端写入是否已经完成，驱动不会自动重试或重放 SQL。
+
 服务端发送空闲断线错误时，客户端关闭本地连接，并通过 `Connection::errno` 和 `Connection::error` 保留错误码 `4031` 及消息。下一次显式 `connect()` 建立新会话时清除旧错误。
 
 预处理语句绑定到创建它的连接和服务端会话。该会话断开或重连后，执行旧 Statement 会抛出 `LogicException`，需要重新准备语句；事务丢失保护生效时优先抛出 `TransactionLostException`。关闭已失效的 Statement 不会关闭新会话中的语句。
