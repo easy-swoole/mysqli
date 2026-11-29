@@ -9,8 +9,10 @@ use EasySwoole\Mysqli\Transaction\TransactionStartFlags;
 use EasySwoole\Mysqli\Transaction\TransactionCompletionFlags;
 use EasySwoole\Mysqli\Config;
 use EasySwoole\Mysqli\QueryBuilder;
-use EasySwoole\Mysqli\Exception\{ProtocolException, TimeoutException};
+use EasySwoole\Mysqli\Protocol\{Connection, PacketStream};
+use EasySwoole\Mysqli\Exception\{Exception, ProtocolException, TimeoutException};
 use EasySwoole\Mysqli\Tests\Support\FakeMysqlServer;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Swoole\Coroutine\Channel;
@@ -19,6 +21,218 @@ use Swoole\Coroutine\Socket;
 final class ProtocolTest extends TestCase
 {
     use FakeMysqlServer;
+
+    #[DataProvider('ownedStatementModes')]
+    public function testBuilderStartsTransactionsUsingTheTextProtocol(bool $streamed): void
+    {
+        [$client, $completed] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            self::assertSame("\x03start transaction", self::receivePacket($peer)[1]);
+            self::sendPacket($peer, self::ok(3), 1);
+            self::assertSame("\x03ROLLBACK", self::receivePacket($peer)[1]);
+            self::sendPacket($peer, self::ok(), 1);
+            self::assertSame("\x01", self::receivePacket($peer)[1]);
+            $peer->close();
+        });
+        $client->connect();
+        $calls = 0;
+        $client->onQuery(static function ($result, Client $client) use (&$calls): void {
+            self::assertTrue($result);
+            self::assertSame(0, $client->getLastInsertId());
+            self::assertSame(0, $client->getLastAffectRows());
+            self::assertTrue($client->mysqlClient()->inTransaction());
+            $calls++;
+        });
+        $builder = new QueryBuilder();
+        $builder->startTransaction();
+        try {
+            if ($streamed) {
+                $stream = $client->iterate($builder);
+                self::assertTrue($stream->isComplete());
+                self::assertSame([], iterator_to_array($stream));
+                $stream->close();
+            } else {
+                self::assertTrue($client->query($builder));
+            }
+            self::assertSame(1, $calls);
+            self::assertFalse($client->mysqlClient()->isBusy());
+            self::assertTrue($client->mysqlClient()->rollback());
+        } finally { $client->close(); }
+        $this->assertServerCompleted($completed);
+    }
+
+    public function testPublicKeyErrorsKeepTheServerCodeAndMessage(): void
+    {
+        [$client, $completed, $config] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::sendPacket($peer, str_replace('mysql_native_password', 'caching_sha2_password', self::handshake()), 0);
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\x01\x04", 2);
+            self::assertSame("\x02", self::receivePacket($peer)[1]);
+            self::sendPacket($peer, "\xff" . pack('v', 1045) . '#28000RSA key request rejected', 4);
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $config->setPassword('test-password');
+        try {
+            $client->connect();
+            self::fail('Expected the server public-key error');
+        } catch (Exception $error) {
+            self::assertSame(1045, $error->getCode());
+            self::assertSame('public key: RSA key request rejected', $error->getMessage());
+            self::assertNull($error->getPrevious());
+            self::assertNull($client->mysqlClient());
+        } finally { $client->close(); }
+        $this->assertServerCompleted($completed);
+    }
+
+    #[DataProvider('queryEntrances')]
+    public function testEmptyColumnTerminatorsFailWithoutPublishingMetadata(string $entrance): void
+    {
+        $prepared = $entrance === 'query' || $entrance === 'iterate';
+        [$client, $completed] = $this->fakeServer(static function (Socket $listener) use ($prepared): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            if ($prepared) {
+                self::receivePacket($peer);
+                self::sendPreparedMetadata($peer, 7, 0, 'id', 8);
+            }
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\x01", 1);
+            self::sendPacket($peer, self::column('id', 8), 2);
+            self::sendPacket($peer, '', 3);
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $client->connect();
+        $client->onQuery(static function (): void { self::fail('Malformed responses must not notify success'); });
+        try {
+            $argument = $prepared ? (new QueryBuilder())->raw('SELECT 1 AS id') : 'SELECT 1 AS id';
+            $client->{$entrance}($argument);
+            self::fail('Expected the malformed column terminator');
+        } catch (ProtocolException $error) {
+            self::assertSame('Malformed result-set column terminator', $error->getMessage());
+            self::assertFalse($client->mysqlClient()->isConnected());
+            self::assertFalse($client->mysqlClient()->isBusy());
+            self::assertNull($client->getLastInsertId());
+            self::assertNull($client->getLastAffectRows());
+        } finally { $client->close(); }
+        $this->assertServerCompleted($completed);
+    }
+
+    public static function queryEntrances(): array
+    {
+        return ['text' => ['rawQuery'], 'prepared' => ['query'],
+            'text stream' => ['rawIterate'], 'prepared stream' => ['iterate']];
+    }
+
+    #[DataProvider('ownedStatementModes')]
+    public function testStatementCleanupFailureDoesNotPublishSuccessfulMetadata(bool $streamed): void
+    {
+        [$client, $completed] = $this->fakeServer(static function (Socket $listener) use ($streamed): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            self::receivePacket($peer);
+            if ($streamed) {
+                self::sendPreparedMetadata($peer, 7, 0, 'id', 8);
+            } else {
+                self::sendPacket($peer, "\0" . pack('VvvCv', 7, 0, 0, 0, 0), 1);
+            }
+            self::receivePacket($peer);
+            $response = $streamed
+                ? self::classicPacket("\x01", 1) . self::classicPacket(self::column('id', 8), 2)
+                    . self::classicPacket(self::eof(), 3) . self::classicPacket("\0\0" . pack('P', 17), 4)
+                    . self::classicPacket(self::eof(), 5)
+                : self::classicPacket("\0\x01\x11\x02\0\0\0", 1);
+            self::assertSame(strlen($response), $peer->sendAll($response, 1.0));
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $client->connect();
+        $connection = $client->mysqlClient();
+        $stream = (new \ReflectionProperty(Connection::class, 'stream'))->getValue($connection);
+        $socketProperty = new \ReflectionProperty(PacketStream::class, 'socket');
+        $transport = $socketProperty->getValue($stream);
+        $socket = $this->createMock(Socket::class);
+        $socket->method('recvAll')->willReturnCallback($transport->recvAll(...));
+        $socket->method('isClosed')->willReturnCallback($transport->isClosed(...));
+        $socket->method('close')->willReturnCallback($transport->close(...));
+        $cleanupAttempted = false;
+        $socket->method('sendAll')->willReturnCallback(static function (string $data, float $timeout) use ($transport, $socket, $connection, $client, &$cleanupAttempted): int|false {
+            if (substr($data, 4, 1) === "\x19") {
+                self::assertSame(self::classicPacket("\x19" . pack('V', 7), 0), $data);
+                self::assertSame(1, $connection->affected_rows);
+                self::assertNull($client->getLastAffectRows());
+                // 响应已完整读取；仅在释放语句时关闭写方向，消除远端 RST 的时序竞争。
+                self::assertTrue($transport->shutdown(STREAM_SHUT_WR));
+                $cleanupAttempted = true;
+            }
+            $written = $transport->sendAll($data, $timeout);
+            $socket->errCode = $transport->errCode;
+            $socket->errMsg = $transport->errMsg;
+            return $written;
+        });
+        $socketProperty->setValue($stream, $socket);
+        $client->onQuery(static function (): void { self::fail('Failed statement cleanup must not notify success'); });
+        try {
+            if ($streamed) {
+                iterator_to_array($client->iterate((new QueryBuilder())->raw('SELECT 17 AS id')));
+            } else {
+                $client->query((new QueryBuilder())->raw('INSERT INTO records (value) VALUES (1)'));
+            }
+            self::fail('Expected statement cleanup failure');
+        } catch (Exception $error) {
+            self::assertStringContainsString('close statement failed', $error->getMessage());
+            self::assertNull($error->getPrevious());
+            self::assertTrue($cleanupAttempted);
+            self::assertTrue($transport->isClosed());
+            self::assertFalse($client->mysqlClient()->isConnected());
+            self::assertNull($client->getLastInsertId());
+            self::assertNull($client->getLastAffectRows());
+        } finally { $client->close(); }
+        $this->assertServerCompleted($completed);
+    }
+
+    public static function ownedStatementModes(): array
+    {
+        return ['buffered' => [false], 'streamed' => [true]];
+    }
+
+    public function testObserverFailureKeepsPublishedMetadataAndClosedStatement(): void
+    {
+        [$client, $completed] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\0" . pack('VvvCv', 7, 0, 0, 0, 0), 1);
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\0\x01\x11\x02\0\0\0", 1);
+            self::assertSame("\x19" . pack('V', 7), self::receivePacket($peer)[1]);
+            self::assertSame("\x0e", self::receivePacket($peer)[1]);
+            self::sendPacket($peer, self::ok(), 1);
+            self::assertSame("\x01", self::receivePacket($peer)[1]);
+            $peer->close();
+        });
+        $client->connect();
+        $original = new \RuntimeException('observer failed');
+        $client->onQuery(static function ($result, Client $client) use ($original): void {
+            self::assertTrue($result);
+            self::assertSame(17, $client->getLastInsertId());
+            self::assertSame(1, $client->getLastAffectRows());
+            throw $original;
+        });
+        try {
+            try {
+                $client->query((new QueryBuilder())->raw('INSERT INTO records (value) VALUES (1)'));
+                self::fail('Expected the observer error');
+            } catch (\RuntimeException $error) { self::assertSame($original, $error); }
+            self::assertSame(17, $client->getLastInsertId());
+            self::assertSame(1, $client->getLastAffectRows());
+            self::assertTrue($client->ping());
+        } finally { $client->close(); }
+        $this->assertServerCompleted($completed);
+    }
 
     public function testExecuteUsesTheDeadlineAlreadySpentOnPrepare(): void
     {

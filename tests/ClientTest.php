@@ -9,6 +9,7 @@ use EasySwoole\Mysqli\Config;
 use EasySwoole\Mysqli\Exception\Exception;
 use EasySwoole\Mysqli\Exception\TimeoutException;
 use EasySwoole\Mysqli\QueryBuilder;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ClientTest extends TestCase
@@ -31,6 +32,40 @@ final class ClientTest extends TestCase
     {
         $this->client?->close();
         $this->client = null;
+    }
+
+    #[DataProvider('transactionEntrances')]
+    public function testBuilderTransactionsCommitAndRollbackWithTheCurrentSession(bool $streamedStart): void
+    {
+        $builder = new QueryBuilder();
+        foreach (['commit', 'rollback'] as $completion) {
+            $builder->startTransaction();
+            if ($streamedStart) {
+                $stream = $this->client->iterate($builder);
+                self::assertTrue($stream->isComplete());
+                self::assertSame([], iterator_to_array($stream));
+                $stream->close();
+            } else {
+                self::assertTrue($this->client->query($builder));
+            }
+            self::assertTrue($this->client->mysqlClient()->inTransaction());
+            self::assertSame(0, $this->client->getLastAffectRows());
+            self::assertTrue($this->client->query((new QueryBuilder())->insert('student', ['name' => $completion])));
+            self::assertSame(1, $this->client->getLastAffectRows());
+
+            $builder->{$completion}();
+            self::assertTrue($this->client->query($builder));
+            self::assertFalse($this->client->mysqlClient()->inTransaction());
+            self::assertFalse($this->client->mysqlClient()->isTransactionLost());
+            self::assertSame([['total' => 2]], $this->client->rawQuery('SELECT COUNT(*) AS total FROM student'));
+        }
+        self::assertSame([['name' => 'mysqli-fixture'], ['name' => 'commit']],
+            $this->client->rawQuery('SELECT name FROM student ORDER BY id'));
+    }
+
+    public static function transactionEntrances(): array
+    {
+        return ['query' => [false], 'iterate' => [true]];
     }
 
     public function testSetCharsetChangesTheCurrentSessionCharset(): void

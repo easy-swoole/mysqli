@@ -55,13 +55,13 @@ class Client
     }
 
     /**
-     * 通过服务端预处理执行构造器 SQL，表锁命令使用文本协议。
+     * 通过服务端预处理执行构造器 SQL，开启事务及表锁命令使用文本协议。
      * @return bool|list<array<array-key, mixed>>
      */
     public function query(QueryBuilder $builder,?float $timeout = null): bool|array
     {
         $query = $builder->getLastCompiledQuery();
-        if ($this->isTableLock($query?->transactionOp)) {
+        if ($query?->transactionOp === QueryBuilder::TS_OP_START || $this->isTableLock($query?->transactionOp)) {
             return $this->rawQueryWithin($query->sql, $timeout);
         }
         return $this->queryWithin($query, $timeout);
@@ -86,6 +86,9 @@ class Client
         if ($this->isTableLock($query?->transactionOp)) {
             throw new \InvalidArgumentException('Table lock commands must be executed with query()');
         }
+        if ($query?->transactionOp === QueryBuilder::TS_OP_START) {
+            return $this->rawIterate($query->sql, $timeout);
+        }
         $execution = $this->beginExecution($timeout);
         $statement = $this->prepareForExecution($query?->sql, $execution);
         try {
@@ -101,8 +104,7 @@ class Client
     public function rawIterate(string $query, ?float $timeout = null): ResultStream
     {
         $execution = $this->beginExecution($timeout);
-        return $this->connection()->iterateWithDeadline($query, $execution->deadline())->onComplete(function () use ($execution): void {
-            $this->captureMetadata();
+        return $this->connection()->iterateWithDeadline($query, $execution->deadline())->onComplete(static function () use ($execution): void {
             $execution->complete(true);
         });
     }
@@ -134,9 +136,7 @@ class Client
     {
         $execution = $this->beginExecution($timeout);
         return $execution->buffered(function () use ($execution, $query): bool|array {
-            $result = $this->connection()->queryWithDeadline($query, $execution->deadline());
-            $this->captureMetadata();
-            return $result;
+            return $this->connection()->queryWithDeadline($query, $execution->deadline());
         });
     }
 
@@ -145,21 +145,16 @@ class Client
      */
     public function prepare(string $sql, ?float $timeout = null): Statement
     {
-        return $this->prepareWithDeadline($sql, $this->queryDeadline($timeout), fn() => $this->resetMetadata());
+        return $this->connection()->prepareWithDeadline($sql, $this->queryDeadline($timeout))->setExecutionCallbacks(
+            fn() => $this->resetMetadata(),
+            fn() => $this->captureMetadata(),
+        );
     }
 
     private function prepareForExecution(string $sql, ExecutionContext $execution): Statement
     {
-        $statement = $this->prepareWithDeadline($sql, $execution->deadline(), null);
+        $statement = $this->connection()->prepareWithDeadline($sql, $execution->deadline());
         return $execution->ownStatement($statement);
-    }
-
-    private function prepareWithDeadline(string $sql, Deadline $deadline, ?callable $beforeExecute): Statement
-    {
-        return $this->connection()->prepareWithDeadline($sql, $deadline)->setExecutionCallbacks(
-            $beforeExecute,
-            fn() => $this->captureMetadata(),
-        );
     }
 
     /**
@@ -259,7 +254,11 @@ class Client
     private function beginExecution(Deadline|float|null $timeout): ExecutionContext
     {
         $execution = new ExecutionContext($timeout ?? $this->config->getTimeout(),
-            function (bool|array $result, float $startedAt): void { $this->notify($result, $startedAt); });
+            function (bool|array $result, float $startedAt): void {
+                // 自建语句清理成功后再发布元数据，业务回调异常保留已发布结果。
+                $this->captureMetadata();
+                $this->notify($result, $startedAt);
+            });
         $this->resetMetadata();
         return $execution;
     }

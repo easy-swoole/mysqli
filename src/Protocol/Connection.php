@@ -477,7 +477,7 @@ final class Connection
         $this->throwIfError($terminator, $sql);
         if ($this->isEof($terminator)) {
             $this->state->applyServerStatus(ResultDecoder::parseEofStatus($terminator));
-        } elseif (ord($terminator[0]) === 0x00) {
+        } elseif (str_starts_with($terminator, "\0")) {
             $this->applyOk($terminator);
         } else {
             throw new ProtocolException('Malformed result-set column terminator');

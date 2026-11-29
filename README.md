@@ -159,6 +159,7 @@ $config->getTlsVersions(); // 始终返回字符串数组，例如 ['TLSv1.2', '
 ### 认证、查询与重连
 
 - 原有 `mysql_native_password`、`caching_sha2_password` 认证均可与 TLS 配合。`caching_sha2_password` 完整认证在 TLS 内传递密码，不再走未加密连接的 RSA 公钥请求流程。
+- 未启用 TLS 的完整认证请求 RSA 公钥时，服务端 ERR 报文使用统一错误解析，抛出的异常保留原 MySQL 错误码和消息。
 - 文本查询、服务端预处理、事务、压缩和大包继续使用同一套 MySQL 分包逻辑；TLS 只包裹传输层。
 - 每次显式 `connect()` 建立新会话时，均按配置协商和验证 TLS。
 - `isTlsEnabled()` 表示当前有效连接是否已完成 TLS，关闭连接后返回 false。服务端实际协商的版本与密码套件可查询 `Ssl_version`、`Ssl_cipher`。
@@ -167,9 +168,11 @@ $config->getTlsVersions(); // 始终返回字符串数组，例如 ['TLSv1.2', '
 
 `compress` 默认为 `false`。启用后，客户端通过 `CLIENT_COMPRESS` 协商压缩；如果服务端支持，则在认证成功后启用 zlib 压缩。如果服务端不支持，连接仍以未压缩方式继续使用。可以通过 `$client->mysqlClient()->isCompressionEnabled()` 查看实际协商结果。
 
-`Client::query(QueryBuilder $builder, ?float $timeout = null): bool|array` 对构造器的表锁命令使用文本协议，其余查询使用服务端预处理。`rawQuery(string $query, ?float $timeout = null): bool|array` 使用文本协议。两者支持 `timeout: 0.5` 这样的命名参数。
+`Client::query(QueryBuilder $builder, ?float $timeout = null): bool|array` 对构造器生成的 `START TRANSACTION` 和表锁命令使用文本协议，其余查询使用服务端预处理。`rawQuery(string $query, ?float $timeout = null): bool|array` 使用文本协议。两者支持 `timeout: 0.5` 这样的命名参数。
 
 本地 PHP 异常（例如 `TypeError`）直接传播，不统一包装为 mysqli 异常；数据库和协议错误保留各自的异常类型。`query()` 在 `finally` 中关闭自建的 Statement。执行和关闭均失败时保留执行异常，只有关闭失败时抛出关闭异常。成功回调在清理完成后触发。
+
+`Client::query()` 和流式查询在执行、读取结果及自建 Statement 清理成功后发布插入 ID 和影响行数，再触发 `onQuery()`。这些步骤失败时，`getLastInsertId()` 和 `getLastAffectRows()` 保持 `null`。业务 `onQuery()` 回调抛出的异常原样传播，已成功发布的查询元数据保留。手工 `prepare()` 得到的 Statement 继续在每次执行成功后更新元数据，由调用方管理其关闭。
 
 `mysqlClient()` 仅返回协议层 `Connection` 或 `null`。
 
@@ -194,6 +197,8 @@ Swoole 支持 `Coroutine::setTimeLimit()` 时，协程执行时限在 MySQL 收�
 普通 SQL 错误响应不携带事务状态，客户端会等下一条带状态的响应更新。比如创建唯一索引因重复值失败时，之前的写入可能已经被 DDL 隐式提交。如果在状态更新前断线，`isTransactionLost()` 仍可能返回 `true`。InnoDB 死锁错误 `1213` 会同步清除已自动回滚的事务状态，锁等待超时 `1205` 则保留最近确认的状态。
 
 事务期间断线或查询超时时，发现断线的操作会抛出原始连接或超时异常。后续查询、预处理、旧 Statement 执行、`connect()`、提交和回滚会抛出 `EasySwoole\Mysqli\Exception\TransactionLostException`。连接的 `close()` 清除事务丢失标记。
+
+`QueryBuilder::startTransaction()`、`commit()` 和 `rollback()` 构建事务命令，再通过同一个 `Client::query()` 执行。开启事务使用文本协议，提交和回滚沿用服务端预处理。例如，先调用 `$builder->startTransaction()`，再调用 `$client->query($builder)`。这些构建方法返回 `void`。
 
 恢复时先调用 `$client->close()`，再连接并开启新的事务，由业务决定是否重试整个事务。如果在提交响应到达前断线，提交结果可能无法确认，不能仅凭此异常自动重放写入。
 
@@ -270,12 +275,13 @@ try {
 
 - `$builder` 必须已经构建。方法在准备语句前读取 SQL 和参数，返回 `ResultStream` 供逐行读取。将结果转成数组仍会占用完整结果所需内存。
 - 构造器生成的表锁命令使用 `Client::query()` 执行。传给 `iterate()` 时会抛出 `InvalidArgumentException`。
+- 构造器生成的 `START TRANSACTION` 使用文本协议，返回已完成的空结果流，事务在同一连接上保持开启。
 - 命令只返回 OK 时，结果流在返回前已完成，遍历得到零行。此时调用 `close()` 不会关闭会话。
 - 预处理、执行、逐行读取和自动 Statement 清理共用一个总超时。消费者处理每行的时间也计入该预算，处理较慢时相应设置超时或改用分批读取。
 - 完整读到 EOF 后保留连接，并自动释放该方法创建的 Statement；提前退出循环、消费者抛异常、显式关闭或丢弃未读流会关闭连接，避免残留协议数据。
 - 读取行时收到完整的 MySQL 查询错误，流会关闭并抛出原错误。会话仍有效时可以继续查询。
 - 流结束前连接保持独占，不能在同一 Client 上发起查询、创建预处理语句、事务或关闭连接。需要并行操作时使用其他 Client；其他协程正在读取时，调用流的 `close()` 会抛并发异常，等本次读取结束后再关闭。
-- 创建流时客户端插入 ID/影响行数清空；完整 SELECT 读取后 `getLastAffectRows()` 为已读取行数，`getLastInsertId()` 同步服务端元数据。提前停止或读取失败不发布成功元数据。
+- 创建流时客户端插入 ID/影响行数清空；完整 SELECT 读取并成功清理自建 Statement 后，`getLastAffectRows()` 为已读取行数，`getLastInsertId()` 同步服务端元数据。提前停止、读取失败或 Statement 清理失败时，两项元数据保持 `null`。
 - `onQuery()` 仅在完整耗尽和清理成功后收到 `true`，不再传结果数组；提前停止或读取失败不会触发成功回调。
 
 ### `Client::rawIterate($query, $timeout = null)`
@@ -1310,6 +1316,8 @@ $builder->where('id', $id)->nowait()->get('orders');
 ## 协议错误与大参数
 
 收到格式错误或截断的协议数据时，抛出 `EasySwoole\Mysqli\Exception\ProtocolException` 并立即关闭连接，避免下一条查询读取遗留报文。事务外发生协议错误后，先显式调用 `connect()` 建立新连接，再执行查询。事务内发生协议错误时，仍遵循上述事务丢失保护。
+
+结果集字段定义后的空终止包按协议错误处理，关闭连接并抛出 `ProtocolException`。
 
 预处理参数采用分段编码与分包发送，避免将多个大字符串重复拼成整条执行报文。结果字段及行解码由 `Protocol\ResultDecoder` 负责；压缩接收缓冲区使用读取游标，减少逐行读取时的字符串复制。
 

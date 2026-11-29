@@ -144,7 +144,9 @@ final class Authenticator
                 }
                 $this->stream->writePacket("\x02", $deadline, 'public key request');
                 $keyPacket = $this->stream->readPacket($deadline, 'public key');
-                $publicKey = $keyPacket[0] === "\x01" ? substr($keyPacket, 1) : $keyPacket;
+                ($this->checkError)($keyPacket, 'public key');
+                $keyOffset = 0;
+                $publicKey = Codec::int1($keyPacket, $keyOffset) === 0x01 ? substr($keyPacket, $keyOffset) : $keyPacket;
                 $plain = Codec::xorBytes($this->config->getPassword() . "\0", $scramble);
                 if (!openssl_public_encrypt($plain, $encrypted, $publicKey, OPENSSL_PKCS1_OAEP_PADDING)) {
                     throw new Exception('Unable to encrypt caching_sha2_password credentials');
