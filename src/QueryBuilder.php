@@ -819,22 +819,19 @@ class QueryBuilder
     /** 构造开始事务的 SQL。 */
     public function startTransaction(): void
     {
-        $this->pending['transactionOp'] = self::TS_OP_START;
-        $this->raw('start transaction');
+        $this->completeBuild('start transaction', [], self::TS_OP_START);
     }
 
     /** 构造提交事务的 SQL。 */
     public function commit(): void
     {
-        $this->pending['transactionOp'] = self::TS_OP_COMMIT;
-        $this->raw('commit');
+        $this->completeBuild('commit', [], self::TS_OP_COMMIT);
     }
 
     /** 构造回滚事务的 SQL。 */
     public function rollback(): void
     {
-        $this->pending['transactionOp'] = self::TS_OP_ROLLBACK;
-        $this->raw("rollback");
+        $this->completeBuild('rollback', [], self::TS_OP_ROLLBACK);
     }
 
     /** 保存原始 SQL 和绑定参数。 */
@@ -844,7 +841,7 @@ class QueryBuilder
             throw new \TypeError('Raw SQL must be a string');
         }
         $parameters = array_map(static fn($value) => $value, array_values($param));
-        return $this->completeBuild($sql, $parameters, $this->pending['transactionOp']);
+        return $this->completeBuild($sql, $parameters, null);
     }
 
     // 条件构建与选项处理

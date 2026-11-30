@@ -8,7 +8,7 @@ namespace EasySwoole\Mysqli\QueryBuilder;
  * @internal 构造器写时复制的待构建状态默认值。
  * 使用数组的写时复制保持克隆隔离。
  * @phpstan-type State array{
- *   transactionOp: ?int, joins: list<array>, whereConditions: list<array>,
+ *   joins: list<array>, whereConditions: list<array>,
  *   unionBranches: list<array>, havingConditions: list<array>,
  *   ordering: array<array-key, array>, groups: list<mixed>, queryOptions: list<string>,
  *   updateColumns: ?array,
@@ -21,7 +21,6 @@ namespace EasySwoole\Mysqli\QueryBuilder;
 final class PendingQuery
 {
     public const DEFAULTS = [
-        'transactionOp' => null,
         'joins' => [], 'whereConditions' => [], 'unionBranches' => [],
         'havingConditions' => [], 'ordering' => [], 'groups' => [],
         'queryOptions' => [], 'updateColumns' => null,

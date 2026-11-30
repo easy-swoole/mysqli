@@ -77,9 +77,6 @@ final class Authenticator
             $capabilities |= self::CLIENT_CONNECT_WITH_DB;
         }
         if ($this->config->isCompress()) {
-            if (!function_exists('gzcompress') || !function_exists('gzuncompress')) {
-                throw new Exception('MySQL compression requires the zlib extension');
-            }
             $capabilities |= self::CLIENT_COMPRESS;
         }
         $tls = $tlsOptions !== null;
