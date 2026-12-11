@@ -13,8 +13,7 @@ namespace EasySwoole\Mysqli\QueryBuilder;
  *   ordering: array<array-key, array>, groups: list<mixed>, queryOptions: list<string>,
  *   updateColumns: ?array,
  *   forUpdate: bool, lockInShareMode: bool, selectLockOption: string,
- *   limit: mixed, fields: ?array, forceIndexes: list<string>, useIndexes: list<string>,
- *   ignoreIndexes: list<string>,
+ *   limit: mixed, fields: ?array, indexHints: array{FORCE: list<string>, USE: list<string>, IGNORE: list<string>},
  *   fromSource: null|array{sql: string, params: array, alias: string}
  * }
  */
@@ -26,7 +25,7 @@ final class PendingQuery
         'queryOptions' => [], 'updateColumns' => null,
         'forUpdate' => false, 'lockInShareMode' => false,
         'selectLockOption' => '', 'limit' => null, 'fields' => null,
-        'forceIndexes' => [], 'useIndexes' => [], 'ignoreIndexes' => [],
+        'indexHints' => ['FORCE' => [], 'USE' => [], 'IGNORE' => []],
         'fromSource' => null,
     ];
 

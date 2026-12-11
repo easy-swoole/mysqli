@@ -4,7 +4,10 @@ namespace EasySwoole\Mysqli\QueryBuilder;
 
 use EasySwoole\Mysqli\QueryBuilder;
 
-/** @internal 按语句类型及参数绑定顺序协调各子句编译器。 */
+/**
+ * @internal 按语句类型及参数绑定顺序协调各子句编译器。
+ * @phpstan-import-type State from PendingQuery
+ */
 final class QueryCompiler
 {
     // 按 MySQL 语法顺序列出各语句可用的修饰符。
@@ -51,7 +54,7 @@ final class QueryCompiler
      * @param 'INSERT'|'REPLACE'|'UPDATE'|'DELETE' $statement
      * @param array{sql: string, name: string, target: ?string, baseName: ?string} $table
      */
-    private static function writeHead(string $statement, array $table, array $options, bool $hasJoins): SqlBuffer
+    private static function writeHead(string $statement, array $table, array $options, bool $hasJoins, IdentifierSyntax $identifiers): SqlBuffer
     {
         $target = '';
         if ($statement === 'DELETE' && $hasJoins) {
@@ -67,25 +70,27 @@ final class QueryCompiler
             'DELETE' => rtrim('DELETE ' . $modifiers) . ' ' . $target . 'FROM ' . $table['sql'],
         };
         $buffer = new SqlBuffer($sql, tableName: $table['name']);
+        $buffer->identifiers = $identifiers;
         $buffer->baseTableName = $table['baseName'];
         return $buffer;
     }
 
     /**
-     * @param array{0: bool, 1: bool, big5?: true} $quoteMode
+     * @param State $state
      * @return array{?CompiledQuery, ?CompiledQuery} 计数语句、数据语句
      */
-    public function compileSelect(
-        SqlBuffer $buffer,
-        QueryParts $parts,
-        ?string $projection,
-        array $options,
-        mixed $numRows,
-        array $quoteMode,
-        ?string $quotedCountAlias,
-        bool $includeData,
+    public function selectFromState(
+        array $state, mixed $tableName, mixed $prefix, mixed $columns, mixed $numRows,
+        ?string $countAlias, bool $includeData, array $quoteMode,
     ): array {
-        $buffer->identifiers = IdentifierSyntax::forMode($quoteMode);
+        $identifiers = IdentifierSyntax::forMode($quoteMode);
+        $quotedCountAlias = $countAlias === null ? null : $identifiers->identifier($countAlias);
+        [$buffer, $projection] = SelectPlanner::source(
+            $tableName, $columns ?? $state['fields'], $prefix,
+            $state['fromSource'], $state['indexHints'], $identifiers,
+        );
+        $parts = PendingQuery::parts($state);
+        $options = $state['queryOptions'];
         $conditions = new ConditionCompiler($buffer);
         $select = new SelectCompiler($buffer, $conditions);
         $this->appendSelectBody($parts, $select, $conditions);
@@ -96,7 +101,7 @@ final class QueryCompiler
             return [$count, null];
         }
 
-        $operation = $this->appendSelectTail($buffer, $parts, $select, $numRows);
+        $operation = $this->appendSelectTail($buffer, $parts, $select, $numRows ?? $state['limit']);
         $buffer->sql = self::selectHead($projection ?? '*', $options) . $buffer->sql;
         return [$count, CompiledQuery::fromBuffer($buffer, $options, $operation, $quoteMode)];
     }
@@ -173,26 +178,18 @@ final class QueryCompiler
         return 'SELECT ' . self::modifierSql('SELECT', $options) . ' ' . $projection;
     }
 
-    /**
-     * @param 'INSERT'|'REPLACE'|'UPDATE'|'DELETE' $statement
-     * @param array{sql: string, name: string, target: ?string, baseName: ?string} $table
-     * @param array{0: bool, 1: bool, big5?: true} $quoteMode
-     * @param array<string, true>|null $fields
-     */
-    public function compileWriteQuery(
-        string $statement,
-        array $table,
-        QueryParts $parts,
-        array $options,
-        mixed $numRows,
-        mixed $tableData,
-        ?array $fields,
-        bool $batch,
-        array $quoteMode,
+    /** @param State $state */
+    public function writeFromState(
+        array $state, string $statement, mixed $tableName, mixed $prefix, mixed $numRows,
+        mixed $tableData, ?array $fields, bool $batch, array $quoteMode,
     ): CompiledQuery {
-        $buffer = self::writeHead($statement, $table, $options, $parts->joins !== []);
-        $buffer->identifiers = IdentifierSyntax::forMode($quoteMode);
-        $this->compileWrite($buffer, $parts, $statement, $numRows, $tableData, $fields, $batch);
+        $identifiers = IdentifierSyntax::forMode($quoteMode);
+        $table = TableReference::parse($tableName, $prefix, $identifiers);
+        $allowedFields = $batch || $statement === 'DELETE' ? $fields : WriteCompiler::fieldKeys($state['fields']);
+        $parts = PendingQuery::parts($state);
+        $options = $state['queryOptions'];
+        $buffer = self::writeHead($statement, $table, $options, $parts->joins !== [], $identifiers);
+        $this->compileWrite($buffer, $parts, $statement, $numRows ?? $state['limit'], $tableData, $allowedFields, $batch);
         return CompiledQuery::fromBuffer($buffer, $options, null, $quoteMode);
     }
 

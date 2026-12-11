@@ -170,8 +170,7 @@ final class WriteCompiler
                 $this->buffer->sql .= $columnReference . ' = ';
             }
             if ($value instanceof Expression) {
-                $this->buffer->sql .= $value->getSql();
-                $this->buffer->bindAll($value->getParameters());
+                $this->buffer->sql .= $this->buffer->bindExpression($value);
                 continue;
             }
             if ($value instanceof QueryBuilder && $value->isSubQuery()) {

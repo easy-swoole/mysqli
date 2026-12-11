@@ -1374,7 +1374,7 @@ rg -n 'SWOOLE_(51_COMPAT|51_BUILD|SNI_COMPAT)' src tests/docker/Dockerfile
 
 - `Client`：公开查询 API、元数据及成功回调；对外超时参数继续使用秒数。
 - `Client\ExecutionContext`：一次执行的总超时预算、Client 自建 Statement 的清理及成功通知；手工准备的 Statement 仍由调用方管理。
-- `Connection`：命令调度、会话元数据和并发保护。缓冲与流式命令共用操作入口，待读取的结果流负责在关闭时释放连接占用。
+- `Connection`：命令调度、会话元数据和并发保护。传输关闭时将首次失效原因同步到会话状态。缓冲与流式命令共用操作入口，待读取的结果流负责在关闭时释放连接占用。
 - `Protocol\Authenticator`：解析握手、协商能力、发送 TLS 升级请求及完成认证，共享连接 Deadline。
 - `Protocol\TlsOptions` 由建连入口调用一次，生成并校验 TLS 选项。`Protocol\TlsHandshake` 使用这些选项完成握手和证书验证。
 - `PacketStream`：Socket 收发、包序号、分包重组、压缩及缓冲区；不判断事务或自动重试 SQL。
@@ -1396,12 +1396,13 @@ rg -n 'SWOOLE_(51_COMPAT|51_BUILD|SNI_COMPAT)' src tests/docker/Dockerfile
 | `CompiledQuery` | 公开只读结果，保存 SQL、绑定参数、查询选项、事务标记和引号模式，按需生成调试 SQL |
 | `SelectPlanner` | 解析 SELECT 的表来源与投影，构建聚合表达式 |
 | `QueryParts` | 保存本次编译所需的条件与选项快照 |
-| `QueryCompiler` | 按 SQL 顺序编译子句并绑定参数。普通 SELECT 和 COUNT 共用查询主体；INSERT、REPLACE、UPDATE、DELETE 从表引用编译为完整结果 |
+| `QueryCompiler` | 从待构建状态确定本条语句的标识符规则，按 SQL 顺序编译子句并绑定参数。普通 SELECT 和 COUNT 共用查询主体 |
 | `ConditionCompiler` | WHERE、HAVING、JOIN ON 条件值、条件组和子查询，共用运算符处理 |
 | `SelectCompiler` | SELECT 的投影、GROUP BY、UNION，以及读写语句共用的 JOIN、ORDER BY、LIMIT 和排序项 |
 | `WriteCompiler` | 批量选项、写入字段过滤、列对齐和值绑定，以及重复键更新 |
-| `SqlBuffer` | 保存 SQL 和按 SQL 出现顺序排列的参数；不再维护未使用的 mysqli 类型字符串 |
-| `TableReference`、`IdentifierSyntax` | 索引名校验、按字符集引用标识符和比较重复键列名、解析表前缀及索引提示 |
+| `SqlBuffer` | 保存 SQL 和有序参数。各子句通过同一缓冲按表达式出现的位置绑定参数 |
+| `TableReference` | 解析表来源、前缀与别名，校验索引名并生成索引提示 |
+| `IdentifierSyntax` | 按当前字符集识别标识符边界、处理反引号及比较重复键列名 |
 | `SqlList` | 读取选择列表的首项，保留引号和嵌套表达式 |
 | `SqlScanner` | 为列表拆分和调试 SQL 共用引号边界识别 |
 | `Pagination` | 分页参数校验与大整数总数、末页计算 |

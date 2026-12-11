@@ -41,6 +41,7 @@
         <testsuite name="integration">
             <file>tests/QueryBuilderAdvancedIntegrationTest.php</file>
             <file>tests/QueryBuilderFixesIntegrationTest.php</file>
+            <file>tests/StreamingIntegrationTest.php</file>
             <file>tests/StreamMemoryIntegrationTest.php</file>
             <file>tests/QueryBuilderIntegrationTest.php</file>
             <file>tests/TlsIntegrationTest.php</file>

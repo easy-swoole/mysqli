@@ -16,7 +16,6 @@ use EasySwoole\Mysqli\QueryBuilder\{
     SelectCompiler,
     SelectPlanner,
     SortDirection,
-    SqlBuffer,
     SqlList,
     TableLockMode,
     TableReference,
@@ -86,21 +85,21 @@ class QueryBuilder
     /** 为下一次 SELECT 的主表指定强制使用的索引；重复调用覆盖之前的设置。 传入空数组可取消设置，索引名按标识符引用，不接受 SQL 片段。 */
     public function forceIndex(string|array $indexes): QueryBuilder
     {
-        $this->pending['forceIndexes'] = TableReference::normalizeIndexes($indexes);
+        $this->pending['indexHints']['FORCE'] = TableReference::normalizeIndexes($indexes);
         return $this;
     }
 
     /** 建议下一次 SELECT 主表使用的索引；与 FORCE INDEX 互斥。 */
     public function useIndex(string|array $indexes): QueryBuilder
     {
-        $this->pending['useIndexes'] = TableReference::normalizeIndexes($indexes);
+        $this->pending['indexHints']['USE'] = TableReference::normalizeIndexes($indexes);
         return $this;
     }
 
     /** 排除下一次 SELECT 主表的索引。 */
     public function ignoreIndex(string|array $indexes): QueryBuilder
     {
-        $this->pending['ignoreIndexes'] = TableReference::normalizeIndexes($indexes);
+        $this->pending['indexHints']['IGNORE'] = TableReference::normalizeIndexes($indexes);
         return $this;
     }
 
@@ -334,7 +333,7 @@ class QueryBuilder
             $joinTable = '  ' . $conditionKey . ' ';
         } else {
             $conditionKey = (string)$joinTable;
-            $joinTable = $this->identifiers()->resolve($joinTable, $this->prefix, quoteBare: false)['sql'];
+            $joinTable = TableReference::parse($joinTable, $this->prefix, $this->identifiers(), quoteBare: false)['sql'];
         }
         $this->pending['joins'][] = [
             'type' => $joinType,
@@ -480,7 +479,7 @@ class QueryBuilder
             if (!is_string($name) || trim($name) === '' || str_contains($name, "\0")) {
                 throw new \InvalidArgumentException('Lock table names must be non-empty strings without NUL bytes');
             }
-            $references[] = $this->identifiers()->resolve($name, $this->prefix)['sql'] . ' ' . $this->tableLockMethod;
+            $references[] = TableReference::parse($name, $this->prefix, $this->identifiers())['sql'] . ' ' . $this->tableLockMethod;
         }
         return $this->completeBuild('LOCK TABLES ' . implode(', ', $references), [], self::TS_OP_LOCK_TABLE);
     }
@@ -534,7 +533,7 @@ class QueryBuilder
     /** 按当前表前缀解析可用于限定列名的表名或别名。 */
     public function resolveTableTarget(string $tableName): ?string
     {
-        return $this->identifiers()->resolve($tableName, $this->prefix)['target'];
+        return TableReference::parse($tableName, $this->prefix, $this->identifiers())['target'];
     }
 
     /** 设置本次查询是否添加 SQL_CALC_FOUND_ROWS。 */
@@ -887,6 +886,12 @@ class QueryBuilder
         return $conjunction->value;
     }
 
+    /** JOIN 的基础 ON 已在前面，追加的首项也需要连接符。 */
+    private function conditionPrefix(array $conditions, string $conjunction, bool $on = false): string
+    {
+        return $on || $conditions !== [] ? $conjunction : '';
+    }
+
     private function comparisonOperator(ComparisonOperator|string $operator, bool $strict = false): string
     {
         if ($operator instanceof ComparisonOperator) { return $operator->value; }
@@ -908,7 +913,7 @@ class QueryBuilder
         bool $on = false,
     ): QueryBuilder {
         $conditions[] = [
-            $on || $conditions !== [] ? $this->conditionConjunction($cond, false) : '',
+            $this->conditionPrefix($conditions, $this->conditionConjunction($cond, false), $on),
             $field,
             $this->comparisonOperator($operator),
             $this->snapshotSubqueryValue($value),
@@ -920,7 +925,7 @@ class QueryBuilder
     {
         $concat = $this->conditionConjunction($cond);
         $expression = new Expression($sql, $parameters);
-        $conditions[] = ['expression' => $expression, 'concat' => $conditions === [] ? '' : $concat];
+        $conditions[] = ['expression' => $expression, 'concat' => $this->conditionPrefix($conditions, $concat)];
         return $this;
     }
 
@@ -928,7 +933,7 @@ class QueryBuilder
     {
         $operator = $this->comparisonOperator($operator, true);
         $concat = $this->conditionConjunction($cond);
-        $conditions[] = ['column' => [$first, $operator, $second], 'concat' => !$on && $conditions === [] ? '' : $concat];
+        $conditions[] = ['column' => [$first, $operator, $second], 'concat' => $this->conditionPrefix($conditions, $concat, $on)];
         return $this;
     }
 
@@ -947,7 +952,7 @@ class QueryBuilder
         $this->pending['whereConditions'][] = [
             'exists' => $this->snapshotSubqueryValue($subquery),
             'operator' => $operator,
-            'concat' => $this->pending['whereConditions'] === [] ? '' : $cond,
+            'concat' => $this->conditionPrefix($this->pending['whereConditions'], $cond),
         ];
         return $this;
     }
@@ -987,7 +992,7 @@ class QueryBuilder
         if ($group->pending[$source] === []) {
             throw new \InvalidArgumentException($label . ' groups must contain at least one condition');
         }
-        $conditions[] = ['group' => $group->pending[$source], 'concat' => !$on && $conditions === [] ? '' : $concat];
+        $conditions[] = ['group' => $group->pending[$source], 'concat' => $this->conditionPrefix($conditions, $concat, $on)];
         return $this;
     }
 
@@ -1013,17 +1018,8 @@ class QueryBuilder
         ?string $countAlias = null,
         bool $includeData = true,
     ): array {
-        $identifiers = $this->identifiers();
-        $quotedCountAlias = $countAlias === null ? null : $identifiers->identifier($countAlias);
-        $state = $this->pending;
-        [$buffer, $projection] = SelectPlanner::source(
-            $tableName, $columns ?? $state['fields'], $this->prefix,
-            $state['fromSource'], ['FORCE' => $state['forceIndexes'],
-                'USE' => $state['useIndexes'], 'IGNORE' => $state['ignoreIndexes']], $identifiers,
-        );
-        return (new QueryCompiler())->compileSelect(
-            $buffer, PendingQuery::parts($state), $projection, $state['queryOptions'],
-            $numRows ?? $state['limit'], $this->quoteMode, $quotedCountAlias, $includeData,
+        return (new QueryCompiler())->selectFromState(
+            $this->pending, $tableName, $this->prefix, $columns, $numRows, $countAlias, $includeData, $this->quoteMode,
         );
     }
 
@@ -1040,15 +1036,9 @@ class QueryBuilder
             $operation = $statement === 'INSERT' || $statement === 'REPLACE' ? 'INSERT or REPLACE' : $statement;
             throw new \LogicException('A subquery builder cannot build ' . $operation);
         }
-        $reference = $this->identifiers()->resolve($tableName, $this->prefix);
-        $state = $this->pending;
-        $allowedFields = $batch || $statement === 'DELETE' ? $fields : WriteCompiler::fieldKeys($state['fields']);
-        $compiled = (new QueryCompiler())->compileWriteQuery(
-            $statement, $reference, PendingQuery::parts($state), $state['queryOptions'],
-            $numRows ?? $state['limit'], $tableData, $allowedFields, $batch,
-            $this->quoteMode
-        );
-        return $this->publishBuild($compiled);
+        return $this->publishBuild((new QueryCompiler())->writeFromState(
+            $this->pending, $statement, $tableName, $this->prefix, $numRows, $tableData, $fields, $batch, $this->quoteMode,
+        ));
     }
 
     private function completeBuild(string $sql, array $parameters, ?int $operation): QueryBuilder

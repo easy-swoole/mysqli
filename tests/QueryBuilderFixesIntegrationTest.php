@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EasySwoole\Mysqli\Tests;
 
 use EasySwoole\Mysqli\{Client, Config, Expression, QueryBuilder};
-use EasySwoole\Mysqli\Exception\TransactionLostException;
 use PHPUnit\Framework\TestCase;
 
 final class QueryBuilderFixesIntegrationTest extends TestCase
@@ -18,6 +17,12 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
         $this->client = new Client(new Config(MYSQL_CONFIG));
         $this->client->connect();
         $this->client->rawQuery("SET SESSION sql_mode='STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,ANSI_QUOTES,NO_BACKSLASH_ESCAPES'");
+    }
+
+    protected function tearDown(): void { $this->client?->close(); }
+
+    private function createOrders(): void
+    {
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_orders (
             id INT PRIMARY KEY, tenantId INT NOT NULL, name VARCHAR(100) NULL,
             status VARCHAR(100) NOT NULL, score INT NOT NULL) ENGINE=InnoDB');
@@ -27,11 +32,13 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
             ['id'=>3,'tenantId'=>2,'name'=>null,'status'=>"O'Reilly",'score'=>30],
             ['id'=>4,'tenantId'=>2,'name'=>'Dana','status'=>'中文','score'=>40],
         ]));
+    }
+
+    private function createUsers(): void
+    {
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_users (id INT PRIMARY KEY, tenantId INT NOT NULL) ENGINE=InnoDB');
         $this->client->rawQuery('INSERT INTO qb_fix_users VALUES (1,1),(2,1),(3,2)');
     }
-
-    protected function tearDown(): void { $this->client?->close(); }
 
     public function testFloatStepsPreserveDecimalBalances(): void
     {
@@ -125,10 +132,22 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
         self::assertSame([['a' => 8, 'b' => 9]], $this->client->query($query));
         self::assertSame([['a' => 8, 'b' => 9]], $this->client->rawQuery($query->getLastQuery()));
         self::assertSame([[$name => '8']], $this->client->query($builder->sum($name, $name, $name)));
+
+        $threshold = QueryBuilder::subQuery($name)->raw('SELECT ? AS cutoff', [8]);
+        $query = $builder->join($threshold, '0=1')
+            ->joinOrWhereGroup($name, static fn(QueryBuilder $on) => $on->whereColumn("o.$name", "$name.cutoff"))
+            ->whereRaw("o.`$first` = ?", [8], 'OR')
+            ->havingRaw('COUNT(*) = ?', [1], 'OR')
+            ->get("$name AS o", null, 'COUNT(*) AS n');
+        self::assertSame([8, 8, 1], $query->getLastBindParams());
+        self::assertSame([['n' => 1]], $this->client->query($query));
+        self::assertSame([['n' => 1]], $this->client->rawQuery($query->getLastQuery()));
     }
 
     public function testHavingBoundsAndWriteExpressionsIgnoreArrayPointers(): void
     {
+        $this->createOrders();
+        $this->createUsers();
         $increment = QueryBuilder::inc(5);
         $status = QueryBuilder::func('CONCAT(status, ?)', ['!']);
         next($increment);
@@ -152,8 +171,22 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
         self::assertSame([['tenantId' => 1]], $this->client->query($query));
     }
 
+    public function testJoinedUpdateBindsOnThenAssignmentsThenWhere(): void
+    {
+        $this->createOrders();
+        $this->createUsers();
+        $builder = (new QueryBuilder())->where('o.id', 2)
+            ->join('qb_fix_users u', new Expression('u.id = o.id AND u.tenantId = ?', [1]))
+            ->update('qb_fix_orders o', ['o.score' => new Expression('o.score + ?', [7])]);
+
+        self::assertSame([1, 7, 2], $builder->getLastBindParams());
+        self::assertTrue($this->client->query($builder));
+        self::assertSame([['score' => 27]], $this->client->rawQuery('SELECT score FROM qb_fix_orders WHERE id = 2'));
+    }
+
     public function testCustomFieldOrderingPreservesPunctuationAndWorksWithAnsiQuotes(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->orderBy('status', 'ASC', ['paid+', 'a/b', "O'Reilly", '中文'])
             ->get('qb_fix_orders', null, 'id');
         self::assertSame([1,2,3,4], array_column($this->client->query($builder), 'id'));
@@ -162,6 +195,7 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
 
     public function testRandomOrderKeepsDirectionAndDebugSqlPreservesDoubleValues(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->orderBy('RAND()', 'DESC')->get('qb_fix_orders', 2, 'id');
         self::assertStringContainsString('ORDER BY RAND() DESC', $builder->getLastPrepareQuery());
         self::assertCount(2, $this->client->query($builder));
@@ -174,6 +208,7 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
 
     public function testRepeatedRawOrderingAppendsAroundAnOverwrittenPlainField(): void
     {
+        $this->createOrders();
         $sort = 'FIELD(status, ?) DESC';
         $builder = (new QueryBuilder())->orderByRaw($sort, ['a/b'])
             ->orderByDesc('id')->orderByRaw($sort, ['a/b'])->orderByAsc('id')
@@ -186,6 +221,7 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
 
     public function testGetColumnPreservesCompleteFunctionAndAlias(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->fields(["CONCAT(COALESCE(name, 'guest'), ', ', status) AS display_name"])
             ->where('id', 3)->getColumn('qb_fix_orders');
         self::assertSame([['display_name'=>"guest, O'Reilly"]], $this->client->query($builder));
@@ -203,6 +239,7 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
 
     public function testGetColumnUsesExplicitNoBackslashEscapesMode(): void
     {
+        $this->createOrders();
         $fields = <<<'SQL'
 CONCAT('x\', 'y') AS label, id
 SQL;
@@ -217,6 +254,7 @@ SQL;
 
     public function testQuotedColumnsAndPrefixedTablesWorkAcrossLikeSelectAndUpdate(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->whereLike('`o`.`name`', 'Ali%')->get('qb_fix_orders o', null, 'o.id');
         self::assertSame([['id'=>1]], $this->client->query($builder));
         $builder->where('o.id',1)->update('`qb_fix_orders` o', ['`o`.`name`'=>'Alicia']);
@@ -246,6 +284,8 @@ SQL;
 
     public function testCountsHandlePlainJoinDistinctGroupsAndUnion(): void
     {
+        $this->createOrders();
+        $this->createUsers();
         $builder=(new QueryBuilder())->join('qb_fix_users u','u.tenantId=o.tenantId','INNER')->count('qb_fix_orders o');
         self::assertSame([['aggregate'=>6]],$this->client->query($builder));
         $builder->fields(['tenantId'])->distinct()->orderByDesc('tenantId')->limit(1)->count('qb_fix_orders');
@@ -264,6 +304,7 @@ SQL;
 
     public function testMysqlRejectsMixedIndexHintsInEitherCallOrder(): void
     {
+        $this->createOrders();
         foreach ([true, false] as $forceFirst) {
             $builder = new QueryBuilder();
             if ($forceFirst) {
@@ -284,6 +325,7 @@ SQL;
 
     public function testDuplicateUpdateKeepsTheConfiguredSubquerySnapshot(): void
     {
+        $this->createOrders();
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_rates (id INT PRIMARY KEY, score INT)');
         $this->client->rawQuery('INSERT INTO qb_fix_rates VALUES (1, 51), (2, 72)');
         $rate = QueryBuilder::subQuery()->where('id', 1)->get('qb_fix_rates', null, 'score');
@@ -301,6 +343,7 @@ SQL;
 
     public function testUpsertCombinesExplicitSubqueryAndCaseInsensitiveIncomingColumns(): void
     {
+        $this->createOrders();
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_audit_scores (id INT PRIMARY KEY, score INT)');
         $this->client->rawQuery('INSERT INTO qb_fix_audit_scores VALUES (1, 51), (2, 72)');
         $this->client->rawQuery('ALTER TABLE qb_fix_orders ADD COLUMN displayName VARCHAR(100) NULL, ADD COLUMN `État` VARCHAR(20) NULL');
@@ -318,6 +361,7 @@ SQL;
 
     public function testMysqlRejectsAnImplicitUpdateColumnAbsentFromTheInsert(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->upsert('qb_fix_orders', [
             ['id' => 1, 'tenantId' => 1, 'name' => 'Alice', 'status' => 'paid', 'score' => 0],
         ], ['missing']);
@@ -339,6 +383,8 @@ SQL;
 
     public function testCountAndPaginationPreserveExplicitAliasesForJoinColumns(): void
     {
+        $this->createOrders();
+        $this->createUsers();
         $table = 'qb_fix_orders o';
         $template = (new QueryBuilder())->join('qb_fix_users u', 'u.tenantId=o.tenantId')
             ->fields(['o.id AS order_id', 'u.id AS user_id'])->selectRaw('? AS marker', [42])->where('o.tenantId', 1);
@@ -357,6 +403,7 @@ SQL;
 
     public function testGroupedHavingCanUseColumnsFromAnExplicitStarProjection(): void
     {
+        $this->createOrders();
         $this->client->rawQuery("SET SESSION sql_mode = ''");
         foreach ([false, true] as $explicitStar) {
             $template = (new QueryBuilder())->groupBy('tenantId')->having('id', 0, '>');
@@ -371,6 +418,8 @@ SQL;
 
     public function testGroupedCountWithRawAggregateHavingAndExplicitJoinColumns(): void
     {
+        $this->createOrders();
+        $this->createUsers();
         $table = 'qb_fix_orders o';
         foreach ([
             ['SUM(o.score) > ?', [50]],
@@ -398,6 +447,7 @@ SQL;
 
     public function testCountPreservesPositionalGroupingAcrossEquivalentSyntax(): void
     {
+        $this->createOrders();
         $this->client->rawQuery("SET SESSION sql_mode = ''");
         foreach (['1', '(1)', '+1', '(+ (1))'] as $position) {
             $template = (new QueryBuilder())->groupBy($position);
@@ -409,6 +459,7 @@ SQL;
 
     public function testCountAndPaginationPreserveDistinctProjectionAliases(): void
     {
+        $this->createOrders();
         $table = 'qb_fix_orders';
         $template = (new QueryBuilder())->fields(['tenantId', 'tenantId AS tenant_copy'])->distinct();
         $rows = $this->client->query((clone $template)->get($table));
@@ -421,6 +472,7 @@ SQL;
 
     public function testCountDebugSqlUsesTheQuoteModeFromItsInnerSelect(): void
     {
+        $this->createOrders();
         $this->client->rawQuery("SET SESSION sql_mode = 'ANSI_QUOTES'");
         $builder = (new QueryBuilder())->ansiQuotes()
             ->selectRaw('1 AS "label?' . chr(92) . '"')->where('id', 2)->count('qb_fix_orders');
@@ -432,6 +484,7 @@ SQL;
 
     public function testCountAndPaginationUseTheConfiguredAggregateProjection(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->selectRaw('SUM(score + ?) AS score', [1])->where('tenantId', 1);
         $table = 'qb_fix_orders';
         $count = (clone $builder)->count($table);
@@ -447,6 +500,7 @@ SQL;
 
     public function testPaginationCountsOnlyRowsWithinTheTemplateScope(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->where('tenantId', 1)->fields('id');
         $builder->orderByAsc('id');
         self::assertSame(['items' => [['id' => 2]], 'total' => 2, 'page' => 2, 'perPage' => 1, 'lastPage' => 2],
@@ -459,6 +513,7 @@ SQL;
 
     public function testPaginationCountsOnlyTheLatestOrdersSelectedByTheSubquery(): void
     {
+        $this->createOrders();
         $latest = (new QueryBuilder())->where('score', 10, '>=')->orderByDesc('id')->get('qb_fix_orders', 2);
         $builder = (new QueryBuilder())->fromSub($latest, 's')->where('s.score', 10, '>=')
             ->orderByAsc('s.id')->fields('s.id');
@@ -474,6 +529,7 @@ SQL;
 
     public function testCountAndPaginationKeepBindingsInOrderAcrossLimitedOrderSources(): void
     {
+        $this->createOrders();
         $template = (new QueryBuilder())->orderByRaw('FIELD(id, ?, ?) DESC', [3, 2]);
         $latest = (new QueryBuilder())->where('tenantId', 1)->orderByDesc('id')->get('qb_fix_orders', 1, ['id', 'score']);
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_archived_orders LIKE qb_fix_orders');
@@ -483,6 +539,9 @@ SQL;
         $template->fromSub($latest, 's')->selectRaw('s.id, s.score + ? AS score', [5])
             ->where('s.score', 10, '>')->union($backfill, true);
         // UNION 的全局排序使用结果列名。
+        [$pageCount, $pageData] = $template->compilePage(null, 1, 1, '__mysqli_total');
+        self::assertSame([5, 1, 10, 100, 2], $pageCount->parameters);
+        self::assertSame([5, 1, 10, 100, 2, 3, 2], $pageData->parameters);
         $count = (clone $template)->count(null);
         self::assertSame([5, 1, 10, 100, 2], $count->getLastBindParams());
         self::assertSame([['aggregate' => 2]], $this->client->query($count));
@@ -494,6 +553,8 @@ SQL;
 
     public function testJoinedAndConditionSubqueriesRetainTheirValuesInPagination(): void
     {
+        $this->createOrders();
+        $this->createUsers();
         $users = QueryBuilder::subQuery('u')->where('tenantId', 1)->get('qb_fix_users', null, ['id', 'tenantId']);
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_order_queue (order_id INT, queue_id INT)');
         $this->client->rawQuery('INSERT INTO qb_fix_order_queue VALUES (1, 10), (3, 20)');
@@ -512,6 +573,7 @@ SQL;
 
     public function testGetOneUsesConfiguredAndExplicitProjection(): void
     {
+        $this->createOrders();
         $builder = (new QueryBuilder())->fields(['id', 'status']);
         $builder->where('tenantId', 1)->orderByAsc('id');
         $one = (clone $builder)->getOne('qb_fix_orders');
@@ -522,6 +584,7 @@ SQL;
 
     public function testCountAndPaginationKeepTopLevelSelectOptionsOutOfTheCountSource(): void
     {
+        $this->createOrders();
         $table = 'qb_fix_orders';
         foreach ([['SQL_BUFFER_RESULT'], ['HIGH_PRIORITY'], ['SQL_BUFFER_RESULT', 'HIGH_PRIORITY']] as $options) {
             $template = (new QueryBuilder())->fields('tenantId')->distinct()->setQueryOption($options)
@@ -545,6 +608,7 @@ SQL;
 
     public function testPaginationReturnsCountWithZeroSessionSelectLimit(): void
     {
+        $this->createOrders();
         $this->client->rawQuery('SET SESSION sql_select_limit = 0');
         $template = (new QueryBuilder())->fields('id')->orderByAsc('id');
         $page = $this->client->paginate($template, 'qb_fix_orders', 1, 2);
@@ -552,30 +616,9 @@ SQL;
         self::assertSame(4, $page['total']);
     }
 
-    public function testClosingACompletedWriteStreamKeepsTheTransaction(): void
-    {
-        $connection = $this->client->mysqlClient();
-        $connection->begin_transaction();
-        $streams = [
-            fn() => $this->client->rawIterate('UPDATE qb_fix_orders SET score = score + 1 WHERE id = 1'),
-            fn() => $this->client->iterate((new QueryBuilder())->where('id', 2)->update('qb_fix_orders', ['score' => 22])),
-        ];
-        foreach ($streams as $create) {
-            $stream = $create();
-            self::assertTrue($stream->isComplete());
-            self::assertFalse($connection->isBusy());
-            self::assertSame(1, $this->client->getLastAffectRows());
-            self::assertSame([], iterator_to_array($stream));
-            $stream->close();
-            self::assertTrue($connection->inTransaction());
-            self::assertFalse($connection->isTransactionLost());
-        }
-        self::assertTrue($connection->rollback());
-        self::assertSame([['score' => 10]], $this->client->rawQuery('SELECT score FROM qb_fix_orders WHERE id = 1'));
-    }
-
     public function testAggregatesAndParameterizedFromSubComposeInSqlOrder(): void
     {
+        $this->createOrders();
         $group=(new QueryBuilder())->fields(['tenantId'])->groupBy('tenantId')
             ->sum('qb_fix_orders',new Expression('score + ?',[1]),'total');
         $outer=(new QueryBuilder())->fields(['stats.tenantId',new Expression('? AS marker',[9])])
@@ -594,6 +637,7 @@ SQL;
 
     public function testPaginationSupportsGroupsAndDerivedSourcesWithoutChangingTemplate(): void
     {
+        $this->createOrders();
         $group=(new QueryBuilder())->fields(['tenantId'])->groupBy('tenantId')->sum('qb_fix_orders','score','total');
         $template=(new QueryBuilder())->fromSub($group,'stats')->orderByDesc('stats.tenantId');
         $page=$this->client->paginate($template,null,1,2);
@@ -603,88 +647,5 @@ SQL;
         self::assertSame(30,(int)$page['items'][0]['total']);
         self::assertNull($template->getLastPrepareQuery());
         self::assertCount(2,$this->client->query($template->get(null)));
-    }
-
-    public function testTextAndPreparedStreamsPreserveConnectionAndStatementReuse(): void
-    {
-        $notifications=[];
-        $this->client->onQuery(static function($result)use(&$notifications):void{$notifications[]=$result;});
-        $builder=(new QueryBuilder())->orderByAsc('id')->get('qb_fix_orders',null,'id,name');
-        $stream=$this->client->iterate($builder);
-        self::assertTrue($this->client->mysqlClient()->isBusy());
-        self::assertSame([1,2,3,4],array_column(iterator_to_array($stream),'id'));
-        self::assertTrue($stream->isComplete());
-        self::assertFalse($this->client->mysqlClient()->isBusy());
-        self::assertSame(4,$this->client->getLastAffectRows());
-        self::assertSame([true],$notifications);
-        $statement=$this->client->prepare('SELECT id FROM qb_fix_orders WHERE id > ? ORDER BY id');
-        try {
-            self::assertSame([3,4],array_column(iterator_to_array($statement->iterate([2])),'id'));
-            self::assertSame([['id'=>4]],$statement->execute([3]));
-        } finally {$statement->close();}
-        self::assertSame([['value'=>1]],iterator_to_array($this->client->rawIterate('SELECT 1 AS value')));
-    }
-
-    public function testCompleteServerErrorInAStreamKeepsTheTransactionUsable(): void
-    {
-        $connection = $this->client->mysqlClient();
-        $calls = 0;
-        $this->client->onQuery(static function () use (&$calls): void { $calls++; });
-        $sql = "SELECT IF(id=1, 'ok', JSON_EXTRACT(CONCAT('bad', id), '$')) AS value"
-            . ' FROM (SELECT 1 AS id UNION ALL SELECT 2) s';
-        self::assertTrue($connection->begin_transaction());
-        try {
-            foreach ([fn() => $this->client->rawIterate($sql),
-                fn() => $this->client->iterate((new QueryBuilder())->raw($sql))] as $start) {
-                $stream = $start();
-                $rows = [];
-                try {
-                    foreach ($stream as $row) { $rows[] = $row; }
-                    self::fail('Expected MySQL JSON error');
-                } catch (\EasySwoole\Mysqli\Exception\Exception $error) {
-                    self::assertSame(3141, $error->getCode());
-                }
-                self::assertSame([['value' => 'ok']], $rows);
-                self::assertTrue($stream->isClosed());
-                self::assertFalse($stream->isComplete());
-                self::assertFalse($connection->isBusy());
-                self::assertTrue($connection->inTransaction());
-                self::assertFalse($connection->isTransactionLost());
-                self::assertTrue($this->client->ping());
-                self::assertNull($this->client->getLastAffectRows());
-            }
-            self::assertSame(0, $calls);
-        } finally {
-            $connection->rollback();
-        }
-    }
-
-    public function testEarlyStreamExitPreservesTransactionLostProtection(): void
-    {
-        $connection=$this->client->mysqlClient();
-        $connection->begin_transaction();
-        $stream=$this->client->rawIterate('SELECT id FROM qb_fix_orders ORDER BY id');
-        foreach($stream as $row){self::assertSame(1,$row['id']);break;}
-        self::assertTrue($stream->isClosed());
-        self::assertFalse($stream->isComplete());
-        self::assertTrue($connection->isTransactionLost());
-        try {$this->client->rawQuery('SELECT 1');self::fail('Lost transaction must block reuse');}
-        catch(TransactionLostException $error){self::assertNotEmpty($error->getMessage());}
-        $this->client->close();
-        $this->client->connect();
-        self::assertSame([['value'=>1]],$this->client->rawQuery('SELECT 1 AS value'));
-    }
-
-    public function testStreamsWorkWithNegotiatedCompression(): void
-    {
-        $client=new Client(new Config(array_replace(MYSQL_CONFIG,['compress'=>true])));
-        try {
-            $client->connect();
-            self::assertSame([['value'=>1],['value'=>2]],iterator_to_array($client->rawIterate('SELECT 1 AS value UNION ALL SELECT 2')));
-            self::assertTrue($client->mysqlClient()->isCompressionEnabled());
-            $statement=$client->prepare('SELECT ? AS value');
-            try {self::assertSame([['value'=>'中文😀']],iterator_to_array($statement->iterate(['中文😀'])));}
-            finally {$statement->close();}
-        } finally {$client->close();}
     }
 }

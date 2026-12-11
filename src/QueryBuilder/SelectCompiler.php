@@ -38,8 +38,7 @@ final class SelectCompiler
                 throw new \InvalidArgumentException('USING joins cannot have additional ON conditions');
             }
             if ($joinCondition instanceof Expression) {
-                $this->buffer->sql .= ' ' . $joinType . ' JOIN ' . $joinStr . ' on (' . $joinCondition->getSql() . ')';
-                $this->buffer->bindAll($joinCondition->getParameters());
+                $this->buffer->sql .= ' ' . $joinType . ' JOIN ' . $joinStr . ' on (' . $this->buffer->bindExpression($joinCondition) . ')';
             } else {
                 if ($extra !== []) {
                     $joinCondition = SqlList::parenthesized($joinCondition);
@@ -87,8 +86,7 @@ final class SelectCompiler
             $prop = $order['field'];
             $value = $order['direction'];
             if ($prop instanceof Expression) {
-                $this->buffer->sql .= $prop->getSql() . ($value !== '' ? ' ' . $value : '');
-                $this->buffer->bindAll($prop->getParameters());
+                $this->buffer->sql .= $this->buffer->bindExpression($prop) . ($value !== '' ? ' ' . $value : '');
             } else {
                 $this->buffer->sql .= $prop . ' ' . $value;
             }
@@ -125,8 +123,7 @@ final class SelectCompiler
     public static function columns(mixed $columns, SqlBuffer $buffer): string
     {
         if ($columns instanceof Expression) {
-            $buffer->bindAll($columns->getParameters());
-            return $columns->getSql();
+            return $buffer->bindExpression($columns);
         }
         if (!is_array($columns)) {
             return (string) $columns;
@@ -137,8 +134,7 @@ final class SelectCompiler
         $rendered = [];
         foreach ($columns as $column) {
             if ($column instanceof Expression) {
-                $rendered[] = $column->getSql();
-                $buffer->bindAll($column->getParameters());
+                $rendered[] = $buffer->bindExpression($column);
             } else {
                 $rendered[] = $column;
             }

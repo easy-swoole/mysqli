@@ -48,6 +48,19 @@ final class CompressionTest extends TestCase
         $statement->close();
     }
 
+    public function testStreamsWorkWithNegotiatedCompression(): void
+    {
+        $stream = $this->client->rawIterate('SELECT 1 AS value UNION ALL SELECT 2');
+        self::assertSame([['value' => 1], ['value' => 2]], iterator_to_array($stream));
+        self::assertTrue($this->client->mysqlClient()->isCompressionEnabled());
+        $statement = $this->client->prepare('SELECT ? AS value');
+        try {
+            self::assertSame([['value' => '中文😀']], iterator_to_array($statement->iterate(['中文😀'])));
+        } finally {
+            $statement->close();
+        }
+    }
+
     public function testCompressedStatementStreamIncludesConsumerTime(): void
     {
         self::assertTrue($this->client->mysqlClient()->isCompressionEnabled());

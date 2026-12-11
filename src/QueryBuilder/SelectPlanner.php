@@ -76,6 +76,7 @@ final class SelectPlanner
         IdentifierSyntax $identifiers,
     ): array {
         $select = new SqlBuffer('');
+        $select->identifiers = $identifiers;
         $projection = $columns === null ? null : SelectCompiler::columns($columns, $select);
         if ($fromSource !== null) {
             if ($tableName !== null) {
@@ -91,9 +92,9 @@ final class SelectPlanner
             if (!is_string($tableName) || trim($tableName) === '') {
                 throw new \InvalidArgumentException('SELECT requires a table or a FROM subquery');
             }
-            ['sql' => $tableSql, 'name' => $table] = $identifiers->resolve($tableName, $prefix);
+            ['sql' => $tableSql, 'name' => $table] = TableReference::parse($tableName, $prefix, $identifiers);
         }
-        $select->sql = ' FROM ' . $tableSql . $identifiers->indexHints($indexHints);
+        $select->sql = ' FROM ' . $tableSql . TableReference::renderIndexHints($indexHints, $identifiers);
         $select->tableName = $table;
         return [$select, $projection];
     }

@@ -541,9 +541,7 @@ final class Connection
      */
     public function isTransactionLost(): bool
     {
-        if ($this->state->isConnected() && !$this->stream->isOpen()) {
-            $this->state->disconnected();
-        }
+        $this->syncClosedTransport();
         return $this->state->isTransactionLost();
     }
 
@@ -552,7 +550,7 @@ final class Connection
      */
     public function assertTransactionUsable(): void
     {
-        $this->isTransactionLost();
+        $this->syncClosedTransport();
         $this->state->assertUsable();
     }
 
@@ -612,13 +610,21 @@ final class Connection
         }
     }
 
+    /** 传输已关闭时同步会话状态；服务端 4031 已在读取 ERR 报文时登记首次原因。 */
+    private function syncClosedTransport(?\Throwable $cause = null): bool
+    {
+        if ($this->stream->isOpen()) {
+            return false;
+        }
+        if ($this->state->isConnected()) {
+            $this->state->disconnected(cause: $cause);
+        }
+        return true;
+    }
+
     private function handleOperationFailure(\Throwable $error, int $writeAttempts): void
     {
-        if (!$this->stream->isOpen()) {
-            // 传输自行关闭时登记断线。服务端 4031 已在处理 ERR 报文时登记。
-            if ($this->state->isConnected()) {
-                $this->state->disconnected(cause: $error);
-            }
+        if ($this->syncClosedTransport($error)) {
             return;
         }
         // 握手完成前的失败也要关闭传输，包括服务端拒绝认证且尚未断开时。

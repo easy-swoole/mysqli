@@ -17,8 +17,7 @@ final class ConditionCompiler
     public function pair(mixed $operator, mixed $value): string
     {
         if ($value instanceof Expression) {
-            $this->buffer->bindAll($value->getParameters());
-            return ' ' . $operator . ' ' . $value->getSql() . ' ';
+            return ' ' . $operator . ' ' . $this->buffer->bindExpression($value) . ' ';
         }
         if (!is_object($value)) {
             $this->buffer->bind($value);
@@ -71,15 +70,12 @@ final class ConditionCompiler
                 continue;
             }
             if (isset($cond['expression'])) {
-                $expression = $cond['expression'];
-                $this->buffer->sql .= ' ' . $cond['concat'] . ' (' . $expression->getSql() . ')';
-                $this->buffer->bindAll($expression->getParameters());
+                $this->buffer->sql .= ' ' . $cond['concat'] . ' (' . $this->buffer->bindExpression($cond['expression']) . ')';
                 continue;
             }
             [$concat, $field, $operator, $value] = $cond;
             if ($field instanceof Expression) {
-                $this->buffer->bindAll($field->getParameters());
-                $field = $field->getSql();
+                $field = $this->buffer->bindExpression($field);
             } elseif (!$on && $value !== ConditionValue::Raw
                 && strpos($field, '(') === false && strpos($field, '?') === false) {
                 $field = $this->buffer->identifiers->column($field);
