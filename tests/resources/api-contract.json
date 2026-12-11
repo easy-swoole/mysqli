@@ -2784,6 +2784,21 @@
                             "type": [
                                 "bool"
                             ]
+                        },
+                        {
+                            "name": "cause",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "hasDefault": true,
+                            "default": {
+                                "type": "null",
+                                "value": null
+                            },
+                            "type": [
+                                "Throwable",
+                                "null"
+                            ]
                         }
                     ],
                     "returnType": [

@@ -252,7 +252,13 @@ final class Connection
             // 关闭回调持有预处理语句，避免读取期间因语句销毁而发送关闭命令。
             return new ResultStream(
                 function () use ($deadline, $binary, $sql, $columns, &$serverError): ?array {
-                    return $this->readResultRow($deadline, $binary, $sql, $columns, $serverError);
+                    try {
+                        return $this->readResultRow($deadline, $binary, $sql, $columns, $serverError);
+                    } catch (\Throwable $error) {
+                        // 逐行读取已离开 guard()，在结果流释放占用前保存首次失效原因。
+                        if (!$serverError) { $this->invalidateConnection(cause: $error); }
+                        throw $error;
+                    }
                 },
                 function (bool $complete, int $rows) use ($owner, &$serverError): void {
                     try {
@@ -563,12 +569,13 @@ final class Connection
         $serverError = true;
         $this->errno = $code;
         $this->error = $message;
+        $failure = new Exception("{$context}: {$message}", $code);
         if ($code === PacketStream::ER_CLIENT_INTERACTION_TIMEOUT) {
-            $this->invalidateConnection();
+            $this->invalidateConnection(cause: $failure);
         } else {
             $this->state->applyServerError($code);
         }
-        throw new Exception("{$context}: {$message}", $code);
+        throw $failure;
     }
 
     /**
@@ -608,7 +615,7 @@ final class Connection
     private function handleOperationFailure(\Throwable $error, int $writeAttempts): void
     {
         if (!$this->stream->isOpen()) {
-            $this->state->disconnected();
+            $this->state->disconnected(cause: $error);
             return;
         }
         // 握手完成前的失败也要关闭传输，包括服务端拒绝认证且尚未断开时。
@@ -616,7 +623,7 @@ final class Connection
         if (!$this->state->isConnected() || $error instanceof ProtocolException
             || $error instanceof CanceledException || $error instanceof CoroutineTimeoutException
             || ($error instanceof TimeoutException && $this->stream->writeAttempts() !== $writeAttempts)) {
-            $this->invalidateConnection();
+            $this->invalidateConnection(cause: $error);
         }
     }
 
@@ -650,9 +657,9 @@ final class Connection
     /**
      * 关闭底层连接、重置压缩状态，并保留事务丢失标记。
      */
-    private function invalidateConnection(bool $intentional = false): void
+    private function invalidateConnection(bool $intentional = false, ?\Throwable $cause = null): void
     {
-        $this->state->disconnected($intentional);
+        $this->state->disconnected($intentional, $cause);
         $this->stream->close();
     }
 }

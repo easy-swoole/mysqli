@@ -87,12 +87,21 @@ final class CancellationIntegrationTest extends TestCase
             $this->client->rawQuery('SELECT 1');
             self::fail('The cancelled session must reject queries');
         } catch (Exception $failure) {
-            if ($transaction) { self::assertInstanceOf(TransactionLostException::class, $failure); }
+            if ($transaction) {
+                self::assertInstanceOf(TransactionLostException::class, $failure);
+                self::assertSame($error, $failure->getPrevious());
+                self::assertNotNull($failure->getLostAt());
+            }
             else { self::assertStringContainsString('call connect() first', $failure->getMessage()); }
         }
         if ($transaction) {
-            try { $connection->connect(); self::fail('A lost transaction requires explicit close'); }
-            catch (TransactionLostException) { self::addToAssertionCount(1); }
+            foreach ([fn() => $connection->connect(), fn() => $connection->commit(), fn() => $connection->rollback()] as $operation) {
+                try { $operation(); self::fail('A lost transaction requires explicit close'); }
+                catch (TransactionLostException $failure) {
+                    self::assertSame($error, $failure->getPrevious());
+                    self::assertNotNull($failure->getLostAt());
+                }
+            }
         }
 
         // 复用同一个 Connection 对象建立新会话，验证旧语句的代次检查。
@@ -131,6 +140,8 @@ final class CancellationIntegrationTest extends TestCase
                 }
                 $cases["{$transport} transaction {$interruption}"] = ['text', $compressed, true, $interruption];
                 $cases["{$transport} prepared transaction {$interruption}"] = ['statement', $compressed, true, $interruption];
+                $cases["{$transport} text stream transaction {$interruption}"] = ['text stream', $compressed, true, $interruption];
+                $cases["{$transport} prepared stream transaction {$interruption}"] = ['prepared stream', $compressed, true, $interruption];
             }
         }
         return $cases;

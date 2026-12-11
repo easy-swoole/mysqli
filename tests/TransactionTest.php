@@ -196,8 +196,10 @@ final class TransactionTest extends TestCase
             try {
                 $writer->rawQuery('SELECT 1');
                 self::fail('Expected disconnected transaction');
-            } catch (Exception) {
+            } catch (Exception $first) {
                 self::assertTrue($connection->isTransactionLost());
+                self::assertNotInstanceOf(\EasySwoole\Mysqli\Exception\TransactionLostException::class, $first);
+                self::assertNull($first->getPrevious());
             }
             $builder = new \EasySwoole\Mysqli\QueryBuilder();
             $builder->raw("UPDATE `{$this->table}` SET value = ? WHERE id = 2", [20]);
@@ -210,8 +212,10 @@ final class TransactionTest extends TestCase
                 try {
                     $operation();
                     self::fail('Lost transaction must block execution');
-                } catch (\EasySwoole\Mysqli\Exception\TransactionLostException) {
+                } catch (\EasySwoole\Mysqli\Exception\TransactionLostException $error) {
                     self::assertFalse($connection->isConnected());
+                    self::assertSame($first, $error->getPrevious());
+                    self::assertNotNull($error->getLostAt());
                 }
             }
             $statement->close();
@@ -243,16 +247,20 @@ final class TransactionTest extends TestCase
             try {
                 $writer->rawQuery('SELECT SLEEP(0.2)', 0.03);
                 self::fail('Expected transaction timeout');
-            } catch (\EasySwoole\Mysqli\Exception\TimeoutException) {
+            } catch (\EasySwoole\Mysqli\Exception\TimeoutException $first) {
                 self::assertTrue($writer->mysqlClient()->isTransactionLost());
+                self::assertNull($first->getPrevious());
             }
-            try {
-                $writer->rawQuery("UPDATE `{$this->table}` SET value = 20 WHERE id = 2");
-                self::fail('Expected blocked write');
-            } catch (\EasySwoole\Mysqli\Exception\TransactionLostException) {
-                self::assertSame(0, $this->value($this->admin, 1));
-                self::assertSame(0, $this->value($this->admin, 2));
+            foreach ([fn() => $writer->rawQuery("UPDATE `{$this->table}` SET value = 20 WHERE id = 2"),
+                fn() => $writer->mysqlClient()->commit(), fn() => $writer->mysqlClient()->rollback()] as $operation) {
+                try { $operation(); self::fail('Expected blocked transaction operation'); }
+                catch (\EasySwoole\Mysqli\Exception\TransactionLostException $error) {
+                    self::assertSame($first, $error->getPrevious());
+                    self::assertNotNull($error->getLostAt());
+                }
             }
+            self::assertSame(0, $this->value($this->admin, 1));
+            self::assertSame(0, $this->value($this->admin, 2));
         } finally {
             $writer->close();
         }

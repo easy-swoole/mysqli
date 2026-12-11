@@ -48,6 +48,49 @@ final class SessionStateTest extends TestCase
         self::assertSame(2, $state->generation());
     }
 
+    public function testFirstFailureAndTimestampSurviveRepeatedFailuresUntilExplicitClose(): void
+    {
+        $state = new SessionState();
+        $state->established();
+        $state->applyServerStatus(3);
+        $first = new \RuntimeException('first disconnect', 32);
+        $before = microtime(true);
+        $state->disconnected(cause: $first);
+        $after = microtime(true);
+        $lostAt = null;
+        foreach ([null, new \RuntimeException('cleanup failed')] as $later) {
+            $state->disconnected(cause: $later);
+            try { $state->assertUsable(); self::fail('Expected transaction loss'); }
+            catch (TransactionLostException $error) {
+                self::assertSame($first, $error->getPrevious());
+                self::assertGreaterThanOrEqual($before, $error->getLostAt());
+                self::assertLessThanOrEqual($after, $error->getLostAt());
+                $lostAt ??= $error->getLostAt();
+                self::assertSame($lostAt, $error->getLostAt());
+            }
+        }
+        $state->disconnected(true);
+        $state->established();
+        $state->applyServerStatus(3);
+        $state->disconnected();
+        try { $state->assertUsable(); self::fail('Expected another transaction loss'); }
+        catch (TransactionLostException $error) {
+            self::assertNull($error->getPrevious(), 'An unknown cause must not inherit the previous session failure');
+            self::assertNotNull($error->getLostAt());
+        }
+    }
+
+    public function testUnknownFailureDoesNotAcquireAnUnrelatedLaterCause(): void
+    {
+        $state = new SessionState();
+        $state->established();
+        $state->applyServerStatus(3);
+        $state->disconnected();
+        $state->disconnected(cause: new \RuntimeException('later failure'));
+        try { $state->assertUsable(); self::fail('Expected transaction loss'); }
+        catch (TransactionLostException $error) { self::assertNull($error->getPrevious()); }
+    }
+
     public function testConfirmedChainedTransactionIsLostWithoutAnotherResponse(): void
     {
         $state = new SessionState();

@@ -60,6 +60,8 @@ composer test:integration
 
 语句清理失败用例保留真实 Socket 收发，仅在发送 `COM_STMT_CLOSE` 时关闭本地 Socket 的写方向，确定触发清理阶段的发送错误；不依赖远端 RST 或固定休眠的时序。
 
+`TransactionLossTest` 使用可控服务端覆盖事务内文本、预处理、缓冲和逐行读取发生查询超时、断连、服务端断连错误、默认取消、异常取消及协程执行时限中断。验证首次异常原样传播，后续 SQL、提交、回滚、建连和旧语句执行均拒绝，并保留同一原异常及首次记录时间；显式关闭后复用 Connection 建立新会话，再次失效只携带新原因。`SessionStateTest` 验证未知原因不被后续错误替换。真实数据库的 `TransactionTest` 和 `CancellationIntegrationTest` 同步验证断连、超时、TLS/压缩连接中的取消异常链和恢复路径。
+
 ## 重构与原生类型约束
 
 `ApiContractTest` 将现有公开和受保护方法与重构前的基线比较，检查方法名、参数名及顺序与默认值、静态性、可见性、引用语义和已有输入类型范围。类型补全允许在原先没有类型的位置增加原生声明。`QueryBuilderPublicApiTest` 还记录当前完整的 QueryBuilder 签名。有意修改 API 时，应先审查变更，再更新对应基线。

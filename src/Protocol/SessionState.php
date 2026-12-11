@@ -14,6 +14,8 @@ final class SessionState
     private bool $connected = false;
     private bool $inTransaction = false;
     private bool $transactionLost = false;
+    private ?\Throwable $transactionFailure = null;
+    private ?float $transactionLostAt = null;
     private int $generation = 0;
 
     public function established(): void
@@ -23,8 +25,16 @@ final class SessionState
         $this->generation++;
     }
 
-    public function disconnected(bool $intentional = false): void
+    public function disconnected(bool $intentional = false, ?\Throwable $cause = null): void
     {
+        if ($intentional) {
+            $this->transactionFailure = null;
+            $this->transactionLostAt = null;
+        } elseif (!$this->transactionLost && $this->inTransaction) {
+            // 仅记录首次失效；后续拒绝操作和重复清理不能覆盖原始原因。
+            $this->transactionFailure = $cause;
+            $this->transactionLostAt = microtime(true);
+        }
         $this->transactionLost = !$intentional
             && ($this->transactionLost || $this->inTransaction);
         $this->connected = false;
@@ -52,7 +62,11 @@ final class SessionState
     public function assertUsable(): void
     {
         if ($this->transactionLost) {
-            throw new TransactionLostException('MySQL transaction was lost; explicitly close the connection before starting a new session');
+            throw new TransactionLostException(
+                'MySQL transaction was lost; explicitly close the connection before starting a new session',
+                previous: $this->transactionFailure,
+                lostAt: $this->transactionLostAt,
+            );
         }
     }
 }
