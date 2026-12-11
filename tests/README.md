@@ -64,9 +64,9 @@ composer test:integration
 
 ## 重构与原生类型约束
 
-`ApiContractTest` 将现有公开和受保护方法与重构前的基线比较，检查方法名、参数名及顺序与默认值、静态性、可见性、引用语义和已有输入类型范围。类型补全允许在原先没有类型的位置增加原生声明。`QueryBuilderPublicApiTest` 还记录当前完整的 QueryBuilder 签名。有意修改 API 时，应先审查变更，再更新对应基线。
+`ApiContractTest` 将对外类型的公开和受保护方法与兼容性基线比较，按类和方法的 `@internal` 标记排除实现细节，检查方法名、参数名及顺序与默认值、静态性、可见性、引用语义和已有输入类型范围。类型补全允许在原先没有类型的位置增加原生声明。`QueryBuilderPublicApiTest` 还记录当前完整的 QueryBuilder 签名。有意修改 API 时，应先审查变更，再更新对应基线。
 
-`NativeTypeCompletenessTest` 检查源码声明的全部属性、方法参数与返回值，包括私有方法。构造和析构方法按 PHP 要求不声明返回类型，引擎生成的枚举属性不参与检查。灵活的旧接口输入和数据库值保留 `mixed`，数组结构与回调签名另以 PHPDoc 描述。
+`NativeTypeCompletenessTest` 独立遍历全部源码类型（含内部类），检查其声明的全部属性、方法参数与返回值，包括私有方法。构造和析构方法按 PHP 要求不声明返回类型，引擎生成的枚举属性不参与检查。灵活的旧接口输入和数据库值保留 `mixed`，数组结构与回调签名另以 PHPDoc 描述。
 
 `QueryBuilderStateTest` 覆盖原始条件、列比较和条件组设置后的克隆隔离，重置与调试结果的发布时机，完成结果的复制，以及 FROM、UNION、IN、EXISTS 和 JOIN 的子查询快照。
 

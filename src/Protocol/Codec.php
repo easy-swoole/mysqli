@@ -6,6 +6,7 @@ namespace EasySwoole\Mysqli\Protocol;
 
 use EasySwoole\Mysqli\Exception\ProtocolException;
 
+/** @internal 读写 MySQL 协议的基础数据类型。 */
 final class Codec
 {
     /** 在按下标读取或解包报文字节之前，校验读取范围。 */

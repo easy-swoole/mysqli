@@ -7,11 +7,11 @@ namespace EasySwoole\Mysqli\Tests\Support;
 /** 由接口兼容性检查和一次性基线生成器共用的反射辅助方法。 */
 final class ApiContractSnapshot
 {
-    public static function capture(string $source): array
+    /** @return \Generator<string, \ReflectionClass> 遍历全部源码类型，供契约及类型完整性测试使用。 */
+    public static function sourceClasses(string $source): \Generator
     {
         $source = realpath($source);
         if ($source === false) { throw new \RuntimeException('API source directory does not exist'); }
-        $classes = [];
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($source, \FilesystemIterator::SKIP_DOTS));
         foreach ($files as $file) {
             if ($file->getExtension() !== 'php') { continue; }
@@ -20,10 +20,19 @@ final class ApiContractSnapshot
             if (!class_exists($name) && !interface_exists($name) && !trait_exists($name)) {
                 throw new \RuntimeException('Cannot reflect source symbol ' . $name);
             }
-            $class = new \ReflectionClass($name);
+            yield $name => new \ReflectionClass($name);
+        }
+    }
+
+    public static function capture(string $source): array
+    {
+        $classes = [];
+        foreach (self::sourceClasses($source) as $name => $class) {
+            if (str_contains($class->getDocComment() ?: '', '@internal')) { continue; }
             $methods = [];
             foreach ($class->getMethods(\ReflectionMethod::IS_PUBLIC | \ReflectionMethod::IS_PROTECTED) as $method) {
                 if ($method->getDeclaringClass()->getName() !== $name || $method->getFileName() === false) { continue; }
+                if (str_contains($method->getDocComment() ?: '', '@internal')) { continue; }
                 $parameters = [];
                 foreach ($method->getParameters() as $parameter) {
                     $parameters[] = ['name' => $parameter->getName(), 'byReference' => $parameter->isPassedByReference(),

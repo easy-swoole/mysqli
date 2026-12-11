@@ -6,7 +6,7 @@ namespace EasySwoole\Mysqli\Protocol;
 
 use EasySwoole\Mysqli\Exception\ProtocolException;
 
-/** 解码完整的结果报文，不持有 Socket 或连接状态。 */
+/** @internal 解码完整的结果报文，不持有 Socket 或连接状态。 */
 final class ResultDecoder
 {
     /** @return array{int|string, int|string, int} 影响行数、插入 ID、服务端状态 */

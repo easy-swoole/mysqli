@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\QueryBuilder;
 
-/** 查询构造器的公开只读结果，保存 SQL、绑定参数及构建时的引号和字符集设置。 */
+/**
+ * 查询构造器的公开只读结果，保存 SQL、绑定参数及构建时的引号和字符集设置。
+ * @phpstan-type QuoteMode array{0: bool, 1: bool, big5?: true}
+ */
 final class CompiledQuery
 {
-    /** @param array{0: bool, 1: bool, big5?: true} $quoteMode */
+    /** @param QuoteMode $quoteMode */
     public function __construct(
         public readonly string $sql,
         public readonly array $parameters,
@@ -26,7 +29,10 @@ final class CompiledQuery
         return SqlFormatter::render($this->sql, $this->parameters, $this->quoteMode);
     }
 
-    /** @param array{0: bool, 1: bool, big5?: true} $quoteMode */
+    /**
+     * @internal 从当前编译缓冲发布结果。
+     * @param QuoteMode $quoteMode
+     */
     public static function fromBuffer(SqlBuffer $buffer, array $options, ?int $operation, array $quoteMode): self
     {
         return new self($buffer->sql, $buffer->parameters, $options, $operation, $buffer->unionOperandNeedsParentheses, $quoteMode);

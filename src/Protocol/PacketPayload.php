@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\Protocol;
 
-/** 每次最多组装一个经典协议报文的载荷。 */
+/** @internal 每次最多组装一个经典协议报文的载荷。 */
 final class PacketPayload
 {
     /** @internal @param list<string> $parts @return \Generator<int, string> */

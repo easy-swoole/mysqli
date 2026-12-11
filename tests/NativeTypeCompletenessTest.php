@@ -11,10 +11,8 @@ final class NativeTypeCompletenessTest extends TestCase
 {
     public function testAllDeclaredSourcePropertiesAndMethodSlotsHaveNativeTypes(): void
     {
-        $snapshot = ApiContractSnapshot::capture(dirname(__DIR__) . '/src');
         $missing = [];
-        foreach (array_keys($snapshot['classes']) as $name) {
-            $class = new \ReflectionClass($name);
+        foreach (ApiContractSnapshot::sourceClasses(dirname(__DIR__) . '/src') as $name => $class) {
             foreach ($class->getProperties() as $property) {
                 if ($property->getDeclaringClass()->getName() !== $name) { continue; }
                 // 枚举的 name/value 属性由 PHP 生成，并非源码中的属性声明。

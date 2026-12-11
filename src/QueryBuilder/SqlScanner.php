@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\QueryBuilder;
 
-/** @internal 按原始字符串偏移查找引号之外的指定字符。 */
+/**
+ * @internal 按原始字符串偏移查找引号之外的指定字符。
+ * @phpstan-import-type QuoteMode from CompiledQuery
+ */
 final class SqlScanner
 {
     // MySQL big5 字符集的双字节范围，尾字节可能是 ASCII 反斜杠或反引号。
@@ -16,7 +19,7 @@ final class SqlScanner
         return preg_replace('~' . self::BIG5_PAIR . '~', 'xx', $sql);
     }
 
-    /** @param array{0: bool, 1: bool, big5?: true} $mode */
+    /** @param QuoteMode $mode */
     public static function tokens(string $sql, string $tokens, array $mode): \Generator
     {
         [$noBackslashEscapes, $ansiQuotes] = $mode;

@@ -2,7 +2,10 @@
 
 namespace EasySwoole\Mysqli\QueryBuilder;
 
-/** @internal 解析 SQL 列表时，不拆分已引用文本或嵌套表达式。 */
+/**
+ * @internal 解析 SQL 列表时，不拆分已引用文本或嵌套表达式。
+ * @phpstan-import-type QuoteMode from CompiledQuery
+ */
 final class SqlList
 {
     /** 原样包裹 SQL。 */
@@ -13,7 +16,7 @@ final class SqlList
 
     /**
      * 保留首个顶层列表项及其原有空白和别名。
-     * @param array{0: bool, 1: bool, big5?: true} $mode
+     * @param QuoteMode $mode
      */
     public static function firstColumn(string $sql, array $mode): string
     {

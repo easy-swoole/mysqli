@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\Protocol;
 
+/** @internal 保存结果列的类型、名称及协议标志。 */
 final class Column
 {
     public const TYPE_TINY = 1;

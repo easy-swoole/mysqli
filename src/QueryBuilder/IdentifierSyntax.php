@@ -2,12 +2,16 @@
 
 namespace EasySwoole\Mysqli\QueryBuilder;
 
-/** @internal 按连接使用的字符边界解析和引用 SQL 标识符。 */
+/**
+ * @internal 按连接使用的字符边界解析和引用 SQL 标识符。
+ * @phpstan-import-type QuoteMode from CompiledQuery
+ */
 enum IdentifierSyntax
 {
     case Standard;
     case Big5;
 
+    /** @param QuoteMode $mode */
     public static function forMode(array $mode): self
     {
         return ($mode['big5'] ?? false) ? self::Big5 : self::Standard;
@@ -42,10 +46,16 @@ enum IdentifierSyntax
         return $part[0] === '`' ? $this->backticks(substr($part, 1, -1), true) : $part;
     }
 
+    /** 标识符、索引名和锁表来源共用的基本文本要求。 */
+    public static function isNonEmptyName(mixed $name): bool
+    {
+        return is_string($name) && trim($name) !== '' && !str_contains($name, "\0");
+    }
+
     /** 引用单个字面标识符，不将其中的点解释为分隔符。 */
     public function identifier(mixed $name): string
     {
-        if (!is_string($name) || trim($name) === '' || str_contains($name, "\0")) {
+        if (!self::isNonEmptyName($name)) {
             throw new \InvalidArgumentException('Identifiers must be non-empty strings without NUL bytes');
         }
         return $this->quoteName($name);

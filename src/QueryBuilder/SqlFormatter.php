@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\QueryBuilder;
 
-/** @internal 生成调试展示 SQL，不修改可执行 SQL 或参数。 */
+/**
+ * @internal 生成调试展示 SQL，不修改可执行 SQL 或参数。
+ * @phpstan-import-type QuoteMode from CompiledQuery
+ */
 final class SqlFormatter
 {
-    /** @param array{0: bool, 1: bool, big5?: true} $mode */
+    /** @param QuoteMode $mode */
     public static function render(string $str, array $vals, array $mode): string
     {
         $index = 0;

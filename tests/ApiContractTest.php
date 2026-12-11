@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EasySwoole\Mysqli\Tests;
 
+use EasySwoole\Mysqli\QueryBuilder\CompiledQuery;
+use EasySwoole\Mysqli\QueryBuilder\SqlBuffer;
 use EasySwoole\Mysqli\Tests\Support\ApiContractSnapshot;
 use PHPUnit\Framework\TestCase;
 
@@ -41,6 +43,15 @@ final class ApiContractTest extends TestCase
             }
         }
         // 此历史兼容性契约允许新增内部类和方法。
+    }
+
+    public function testSnapshotExcludesInternalClassesAndMethodsFromPublicContract(): void
+    {
+        $classes = ApiContractSnapshot::capture(dirname(__DIR__) . '/src')['classes'];
+        self::assertArrayNotHasKey(SqlBuffer::class, $classes);
+        $methods = $classes[CompiledQuery::class]['methods'];
+        self::assertArrayHasKey('toDebugSql', $methods);
+        self::assertArrayNotHasKey('fromBuffer', $methods);
     }
 
     public function testTypePolicyAllowsAuthorizedDeclarationsButRejectsExistingTypeNarrowing(): void

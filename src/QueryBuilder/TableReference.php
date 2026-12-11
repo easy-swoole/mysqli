@@ -85,7 +85,7 @@ final class TableReference
     {
         $indexes = is_array($indexes) ? array_values($indexes) : [$indexes];
         foreach ($indexes as $index) {
-            if (!is_string($index) || trim($index) === '' || str_contains($index, "\0")) {
+            if (!IdentifierSyntax::isNonEmptyName($index)) {
                 throw new \InvalidArgumentException('Index names must be non-empty strings without NUL bytes');
             }
         }
@@ -95,15 +95,5 @@ final class TableReference
     public static function indexHints(array $hints): string
     {
         return self::renderIndexHints($hints, IdentifierSyntax::Standard);
-    }
-
-    public static function identifier(mixed $name): string
-    {
-        return IdentifierSyntax::Standard->identifier($name);
-    }
-
-    public static function column(string $name): string
-    {
-        return IdentifierSyntax::Standard->column($name);
     }
 }

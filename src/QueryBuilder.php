@@ -25,6 +25,7 @@ use EasySwoole\Mysqli\QueryBuilder\{
 /**
  * 公开链式接口；查询规划和 SQL 编译委托给内部协作类。
  * @phpstan-import-type State from PendingQuery
+ * @phpstan-import-type QuoteMode from CompiledQuery
  */
 class QueryBuilder
 {
@@ -36,7 +37,7 @@ class QueryBuilder
     /** @var State 写时复制状态；克隆对象不会共享可变状态对象。 */
     private array $pending = PendingQuery::DEFAULTS;
     private ?CompiledQuery $compiled = null;
-    /** @var array{0: bool, 1: bool, big5?: true} NO_BACKSLASH_ESCAPES、ANSI_QUOTES 和可选的 Big5 扫描模式。 */
+    /** @var QuoteMode NO_BACKSLASH_ESCAPES、ANSI_QUOTES 和可选的 Big5 扫描模式。 */
     private array $quoteMode = [false, false];
 
     const TS_OP_START = 1;
@@ -476,7 +477,7 @@ class QueryBuilder
         }
         $references = [];
         foreach ($tables as $name) {
-            if (!is_string($name) || trim($name) === '' || str_contains($name, "\0")) {
+            if (!IdentifierSyntax::isNonEmptyName($name)) {
                 throw new \InvalidArgumentException('Lock table names must be non-empty strings without NUL bytes');
             }
             $references[] = TableReference::parse($name, $this->prefix, $this->identifiers())['sql'] . ' ' . $this->tableLockMethod;

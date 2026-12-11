@@ -7,6 +7,7 @@ use EasySwoole\Mysqli\QueryBuilder;
 /**
  * @internal 按语句类型及参数绑定顺序协调各子句编译器。
  * @phpstan-import-type State from PendingQuery
+ * @phpstan-import-type QuoteMode from CompiledQuery
  */
 final class QueryCompiler
 {
@@ -151,7 +152,7 @@ final class QueryCompiler
         return $operation;
     }
 
-    /** @param array{0: bool, 1: bool, big5?: true} $quoteMode */
+    /** @param QuoteMode $quoteMode */
     private function compileCount(
         SqlBuffer $buffer,
         QueryParts $parts,
