@@ -13,7 +13,7 @@ class Config extends SplBean
     protected string $password = '';
     protected string $database = '';
     protected int $port = 3306;
-    protected float $timeout = 3.0;
+    protected float $timeout = 15.0;
     protected string $charset = 'utf8mb4';
     protected float $maxConnectTime = 1.0;
     protected bool $compress = false;

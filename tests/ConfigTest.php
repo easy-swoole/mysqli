@@ -15,7 +15,7 @@ final class ConfigTest extends TestCase
         $config = new Config(['host' => 'db', 'compress' => true]);
         self::assertInstanceOf(\EasySwoole\Spl\SplBean::class, $config);
         self::assertSame('db', $config->getProperty('host'));
-        self::assertSame(3.0, $config->getProperty('timeout'));
+        self::assertSame(15.0, $config->getProperty('timeout'));
         self::assertContains('compress', $config->allProperty());
         self::assertSame($config->toArray(), $config->jsonSerialize());
         self::assertSame(json_encode($config->toArray()), (string) $config);
@@ -44,7 +44,7 @@ final class ConfigTest extends TestCase
         self::assertSame(1.0, $config->getMaxConnectTime());
 
         $config = new Config(['maxConnectTime' => 0.75]);
-        self::assertSame(3.0, $config->getTimeout());
+        self::assertSame(15.0, $config->getTimeout());
         self::assertSame(0.75, $config->getMaxConnectTime());
         $config->restore(['timeout' => 0.125]);
         self::assertSame(0.125, $config->getTimeout());
@@ -143,7 +143,7 @@ final class ConfigTest extends TestCase
             'password' => '',
             'database' => '',
             'port' => 3306,
-            'timeout' => 3.0,
+            'timeout' => 15.0,
             'charset' => 'utf8mb4',
             'maxConnectTime' => 1.0,
             'compress' => false,

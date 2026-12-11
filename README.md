@@ -76,7 +76,7 @@ $client = new Client(new Config([
     'tlsMode' => TlsMode::VerifyIdentity,
     'tlsCaFile' => '/secure/mysql/ca.pem',
     'maxConnectTime' => 5.0,
-    'timeout' => 3.0,
+    'timeout' => 15.0,
     'compress' => true, // TLS 可与现有 zlib 协议压缩同时启用
 ]));
 
@@ -246,7 +246,7 @@ CHAIN 可开始新事务。通过事务枚举显式指定 `RELEASE` 时，成功
 
 `connect()` 的超时预算覆盖 TCP 建连、握手、认证和字符集设置。`rawQuery()` 和 `prepare()` 分别使用各自的命令超时。`query()` 的预处理、执行、结果读取及 Statement 清理共用一个查询超时预算。
 
-省略操作超时时，客户端和预处理语句都读取当前 `Config::getTimeout()`。调用 `setTimeout()` 后，新值从下一次操作起生效，已开始的操作继续使用原截止时间。
+默认查询总超时为 15 秒。省略操作超时时，客户端和预处理语句都读取当前 `Config::getTimeout()`。调用 `setTimeout()` 后，新值从下一次操作起生效，已开始的操作继续使用原截止时间。建连超时由 `maxConnectTime` 单独控制，默认 1 秒。
 
 `query()` 和 `iterate()` 通过 `getLastCompiledQuery()` 读取已发布的编译结果，从同一份结果取得 SQL、绑定参数和操作标记。
 
