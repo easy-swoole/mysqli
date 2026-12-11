@@ -85,7 +85,7 @@ final class QueryCompiler
     ): array {
         $identifiers = IdentifierSyntax::forMode($quoteMode);
         $quotedCountAlias = $countAlias === null ? null : $identifiers->identifier($countAlias);
-        [$buffer, $projection] = SelectPlanner::source(
+        [$buffer, $projection] = SelectPlanner::selectBody(
             $tableName, $columns ?? $state['fields'], $prefix,
             $state['fromSource'], $state['indexHints'], $identifiers,
         );

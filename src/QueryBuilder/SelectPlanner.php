@@ -13,13 +13,11 @@ use EasySwoole\Mysqli\QueryBuilder;
 final class SelectPlanner
 {
     /** @return array{sql: string, params: array, alias: string} */
-    public static function fromSub(?CompiledQuery $query, string $alias): array
-    {
-        return self::derivedSource($query, $alias, IdentifierSyntax::Standard);
-    }
-
-    public static function derivedSource(?CompiledQuery $query, string $alias, IdentifierSyntax $identifiers): array
-    {
+    public static function fromSub(
+        ?CompiledQuery $query,
+        string $alias,
+        IdentifierSyntax $identifiers = IdentifierSyntax::Standard,
+    ): array {
         if ($query === null || preg_match('/\A\s*(?:SELECT\b|WITH\b|\()/i', $query->sql) !== 1) {
             throw new \InvalidArgumentException('FROM requires a built SELECT query');
         }
@@ -32,13 +30,11 @@ final class SelectPlanner
      * JOIN 使用带别名的派生表，条件和写入值使用无别名的子查询。
      * @return array{sql: string, params: array, alias: ?string}
      */
-    public static function subqueryReference(QueryBuilder $builder, bool $derivedTable): array
-    {
-        return self::subquery($builder, $derivedTable, IdentifierSyntax::Standard);
-    }
-
-    public static function subquery(QueryBuilder $builder, bool $derivedTable, IdentifierSyntax $identifiers): array
-    {
+    public static function subqueryReference(
+        QueryBuilder $builder,
+        bool $derivedTable,
+        IdentifierSyntax $identifiers = IdentifierSyntax::Standard,
+    ): array {
         $query = $builder->getSubQuery();
         $sql = $query['query'] ?? null;
         if ($sql === null || trim($sql) === '') {
@@ -67,13 +63,7 @@ final class SelectPlanner
         mixed $prefix,
         ?array $fromSource,
         array $indexHints,
-    ): array {
-        return self::source($tableName, $columns, $prefix, $fromSource, $indexHints, IdentifierSyntax::Standard);
-    }
-
-    public static function source(
-        mixed $tableName, mixed $columns, mixed $prefix, ?array $fromSource, array $indexHints,
-        IdentifierSyntax $identifiers,
+        IdentifierSyntax $identifiers = IdentifierSyntax::Standard,
     ): array {
         $select = new SqlBuffer('');
         $select->identifiers = $identifiers;
@@ -99,13 +89,12 @@ final class SelectPlanner
         return [$select, $projection];
     }
 
-    public static function aggregateExpression(string $function, string|Expression $column, string $alias, bool $hasUnion): Expression
-    {
-        return self::aggregate($function, $column, $alias, $hasUnion, IdentifierSyntax::Standard);
-    }
-
-    public static function aggregate(
-        string $function, string|Expression $column, string $alias, bool $hasUnion, IdentifierSyntax $identifiers,
+    public static function aggregateExpression(
+        string $function,
+        string|Expression $column,
+        string $alias,
+        bool $hasUnion,
+        IdentifierSyntax $identifiers = IdentifierSyntax::Standard,
     ): Expression {
         $function = strtoupper(trim($function));
         if (!in_array($function, ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'], true)) {

@@ -7,11 +7,6 @@ namespace EasySwoole\Mysqli\QueryBuilder;
 /** @internal 生成调试展示 SQL，不修改可执行 SQL 或参数。 */
 final class SqlFormatter
 {
-    public static function renderForMode(string $str, array $vals, bool $noBackslashEscapes, bool $ansiQuotes): string
-    {
-        return self::render($str, $vals, [$noBackslashEscapes, $ansiQuotes]);
-    }
-
     /** @param array{0: bool, 1: bool, big5?: true} $mode */
     public static function render(string $str, array $vals, array $mode): string
     {

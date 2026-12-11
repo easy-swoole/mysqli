@@ -16,16 +16,6 @@ final class SqlScanner
         return preg_replace('~' . self::BIG5_PAIR . '~', 'xx', $sql);
     }
 
-    /** @return \Generator<int, string> */
-    public static function tokensForMode(
-        string $sql,
-        string $tokens,
-        bool $noBackslashEscapes,
-        bool $ansiQuotes,
-    ): \Generator {
-        return self::tokens($sql, $tokens, [$noBackslashEscapes, $ansiQuotes]);
-    }
-
     /** @param array{0: bool, 1: bool, big5?: true} $mode */
     public static function tokens(string $sql, string $tokens, array $mode): \Generator
     {

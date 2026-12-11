@@ -323,7 +323,7 @@ class QueryBuilder
         }
         $parameters = [];
         if ($joinTable instanceof QueryBuilder) {
-            $source = SelectPlanner::subquery($joinTable, true, $this->identifiers());
+            $source = SelectPlanner::subqueryReference($joinTable, true, $this->identifiers());
             $conditionKey = $source['alias'];
             $joinTable = '  ' . $source['sql'];
             $parameters = $source['params'];
@@ -547,7 +547,7 @@ class QueryBuilder
     /** 保存带参数的 FROM 子查询快照；使用 get(null) 或 getFromSub() 完成查询。 */
     public function fromSub(QueryBuilder $subquery, string $alias): QueryBuilder
     {
-        $this->pending['fromSource'] = SelectPlanner::derivedSource($subquery->getLastCompiledQuery(), $alias, $this->identifiers());
+        $this->pending['fromSource'] = SelectPlanner::fromSub($subquery->getLastCompiledQuery(), $alias, $this->identifiers());
         return $this;
     }
 
@@ -582,7 +582,7 @@ class QueryBuilder
     /** 构建聚合 SELECT；UNION 整体聚合应先使用 fromSub()。 */
     public function aggregate(mixed $tableName, string $function, string|Expression $column, string $alias = 'aggregate'): QueryBuilder
     {
-        $expression = SelectPlanner::aggregate(
+        $expression = SelectPlanner::aggregateExpression(
             $function, $column, $alias, $this->pending['unionBranches'] !== [], $this->identifiers()
         );
         $fields = $this->getField() ?? [];
@@ -795,13 +795,13 @@ class QueryBuilder
     }
 
     /** 获取最后的查询参数 */
-    function getLastQueryOptions(): array
+    public function getLastQueryOptions(): array
     {
         return $this->compiled?->options ?? [];
     }
 
     /** 获取当前查询选项。 */
-    function getQueryOptions(): array
+    public function getQueryOptions(): array
     {
         return $this->pending['queryOptions'];
     }

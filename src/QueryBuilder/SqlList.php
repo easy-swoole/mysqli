@@ -11,13 +11,10 @@ final class SqlList
         return '(' . $sql . ')';
     }
 
-    /** 保留首个顶层列表项及其原有空白和别名。 */
-    public static function firstForMode(string $sql, bool $noBackslashEscapes, bool $ansiQuotes): string
-    {
-        return self::firstColumn($sql, [$noBackslashEscapes, $ansiQuotes]);
-    }
-
-    /** @param array{0: bool, 1: bool, big5?: true} $mode */
+    /**
+     * 保留首个顶层列表项及其原有空白和别名。
+     * @param array{0: bool, 1: bool, big5?: true} $mode
+     */
     public static function firstColumn(string $sql, array $mode): string
     {
         $depth = 0;
