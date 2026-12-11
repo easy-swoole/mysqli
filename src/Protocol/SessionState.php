@@ -29,6 +29,12 @@ final class SessionState
 
     public function disconnected(bool $intentional = false, ?\Throwable $cause = null): void
     {
+        $this->endSession($intentional, $cause, null);
+    }
+
+    /** 服务端 ERR 的诊断摘要使用报文原文，其余失败沿用首次异常消息。 */
+    public function endSession(bool $intentional, ?\Throwable $cause, ?string $serverMessage): void
+    {
         if ($intentional) {
             $this->transactionFailureClass = null;
             $this->transactionFailureCode = null;
@@ -41,7 +47,7 @@ final class SessionState
                 $this->transactionFailureClass = $cause::class;
                 $code = $cause->getCode();
                 $this->transactionFailureCode = is_int($code) || is_string($code) ? $code : null;
-                $this->transactionFailureMessage = self::normalizeCauseMessage($cause->getMessage());
+                $this->transactionFailureMessage = self::normalizeCauseMessage($serverMessage ?? $cause->getMessage());
             }
         }
         $this->transactionLost = !$intentional

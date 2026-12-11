@@ -45,6 +45,55 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
         self::assertSame([['amount' => '10000000000000000.000']], $this->client->query($builder->getOne('qb_fix_balance')));
     }
 
+    public function testSmallFloatStepUpdatesLargeDecimalExactly(): void
+    {
+        $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_step (amount DECIMAL(35,14), reading DOUBLE)');
+        $this->client->rawQuery('INSERT INTO qb_fix_step VALUES (1000000000000, 0)');
+        $builder = new QueryBuilder();
+        $step = 1 / 16384;
+        $this->client->query($builder->update('qb_fix_step', [
+            'amount' => QueryBuilder::inc($step), 'reading' => QueryBuilder::inc(1.0e-100),
+        ]));
+        self::assertSame([['amount' => '1000000000000.00006103515625', 'reading' => 1.0e-100]],
+            $this->client->query($builder->getOne('qb_fix_step')));
+        $this->client->query($builder->update('qb_fix_step', ['amount' => QueryBuilder::dec($step)]));
+        self::assertSame([['amount' => '1000000000000.00000000000000']],
+            $this->client->query($builder->getOne('qb_fix_step', 'amount')));
+    }
+
+    public function testExtremeDoubleSteps(): void
+    {
+        $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_double (reading DOUBLE)');
+        $this->client->rawQuery('INSERT INTO qb_fix_double VALUES (0)');
+        $builder = new QueryBuilder();
+        foreach ([1.0e300, 1.0e-300] as $step) {
+            $this->client->query($builder->update('qb_fix_double', ['reading' => QueryBuilder::inc($step)]));
+            self::assertSame([['reading' => $step]], $this->client->query($builder->getOne('qb_fix_double')));
+            $this->client->query($builder->update('qb_fix_double', ['reading' => QueryBuilder::dec($step)]));
+            self::assertSame([['reading' => 0.0]], $this->client->query($builder->getOne('qb_fix_double')));
+        }
+    }
+
+    public function testBig5ProjectionAndDebugSqlMatchPreparedExecution(): void
+    {
+        $this->client->mysqlClient()->set_charset('big5');
+        $name = "\xB3\x5C"; // Big5 的“許”。
+        $value = $name . "'?" . chr(92);
+        $builder = (new QueryBuilder())->big5();
+        foreach ([false, true] as $noEscapes) {
+            $this->client->rawQuery($noEscapes ? "SET SESSION sql_mode='ANSI_QUOTES,NO_BACKSLASH_ESCAPES'"
+                : "SET SESSION sql_mode=''");
+            $builder->ansiQuotes($noEscapes)->noBackslashEscapes($noEscapes);
+            $builder->fields("HEX('$name') AS h, 1 AS extra")->getColumn('(SELECT 1) t');
+            self::assertSame([['h' => 'B35C']], $this->client->query($builder));
+
+            $builder->raw("SELECT HEX('$name') AS h, HEX(?) AS v, ? AS marker", [$value, 42]);
+            $rows = $this->client->query($builder);
+            self::assertSame([['h' => 'B35C', 'v' => 'B35C273F5C', 'marker' => 42]], $rows);
+            self::assertSame($rows, $this->client->rawQuery($builder->getLastQuery()));
+        }
+    }
+
     public function testHavingBoundsAndWriteExpressionsIgnoreArrayPointers(): void
     {
         $increment = QueryBuilder::inc(5);

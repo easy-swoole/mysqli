@@ -17,9 +17,7 @@ final class TlsHandshake
     {
         // SWOOLE_51_COMPAT：5.1 在握手时才创建 SSL_CTX，且仅在开启验证时加载 CA。
         // 因此先保存配置，再由 Client::enableSSL() 初始化上下文并提供原生握手错误码。
-        // 此处移除 open_ssl 是 enableSSL() 的调用要求，在 6.2 中也不能单独删除。
         // 停止支持 5.1 后的清理边界，见 README 的“Swoole 版本兼容与清理”。
-        unset($options['open_ssl']);
         if (!$client->set($options)) {
             throw new Exception('Unable to configure MySQL TLS');
         }

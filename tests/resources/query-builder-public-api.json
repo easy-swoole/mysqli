@@ -6,6 +6,7 @@
         "aggregate": "public function aggregate(mixed $tableName, string $function, EasySwoole\\Mysqli\\Expression|string $column, string $alias = 'aggregate'): EasySwoole\\Mysqli\\QueryBuilder",
         "ansiQuotes": "public function ansiQuotes(bool $enabled = true): EasySwoole\\Mysqli\\QueryBuilder",
         "avg": "public function avg(mixed $tableName, EasySwoole\\Mysqli\\Expression|string $column, string $alias = 'aggregate'): EasySwoole\\Mysqli\\QueryBuilder",
+        "big5": "public function big5(bool $enabled = true): EasySwoole\\Mysqli\\QueryBuilder",
         "commit": "public function commit(): void",
         "count": "public function count(mixed $tableName, string $alias = 'aggregate'): EasySwoole\\Mysqli\\QueryBuilder",
         "dec": "public static function dec(mixed $num = 1): array",

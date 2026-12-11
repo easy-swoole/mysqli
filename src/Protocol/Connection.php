@@ -571,7 +571,7 @@ final class Connection
         $this->error = $message;
         $failure = new Exception("{$context}: {$message}", $code);
         if ($code === PacketStream::ER_CLIENT_INTERACTION_TIMEOUT) {
-            $this->invalidateConnection(cause: $failure);
+            $this->invalidateConnection(cause: $failure, serverMessage: $message);
         } else {
             $this->state->applyServerError($code);
         }
@@ -657,9 +657,9 @@ final class Connection
     /**
      * 关闭底层连接、重置压缩状态，并保留事务丢失标记。
      */
-    private function invalidateConnection(bool $intentional = false, ?\Throwable $cause = null): void
+    private function invalidateConnection(bool $intentional = false, ?\Throwable $cause = null, ?string $serverMessage = null): void
     {
-        $this->state->disconnected($intentional, $cause);
+        $this->state->endSession($intentional, $cause, $serverMessage);
         $this->stream->close();
     }
 }

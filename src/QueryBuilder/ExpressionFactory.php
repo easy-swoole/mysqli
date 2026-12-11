@@ -30,8 +30,30 @@ final class ExpressionFactory
         if (!is_numeric($num) || (is_float($num) && !is_finite($num)) || $num <= 0) {
             throw new Exception("Argument supplied to {$method} must be a positive number");
         }
-        // 浮点数用可还原原值的最短表示；十进制字符串保留调用方给定的精度。
-        return is_float($num) ? sprintf('%.*H', -1, $num) : (string) $num;
+        if (!is_float($num)) {
+            return (string) $num;
+        }
+        $literal = sprintf('%.*H', -1, $num);
+        $exponentAt = strpos($literal, 'E');
+        if ($exponentAt === false) {
+            return $literal;
+        }
+
+        // 科学计数法的尾数只有一位整数。移动小数点，避免 MySQL 将 DECIMAL 加减提升为 DOUBLE。
+        $digits = rtrim(str_replace('.', '', substr($literal, 0, $exponentAt)), '0');
+        $point = 1 + (int) substr($literal, $exponentAt + 1);
+        $length = strlen($digits);
+        // 超出 65 位时保留科学计数法，让 MySQL 直接按 DOUBLE 运算。
+        if ($point > 65 || $length - $point > 65) {
+            return $literal;
+        }
+        if ($point <= 0) {
+            return '0.' . str_repeat('0', -$point) . $digits;
+        }
+        if ($point >= $length) {
+            return str_pad($digits, $point, '0');
+        }
+        return substr($digits, 0, $point) . '.' . substr($digits, $point);
     }
 
     /** @return array{'[N]': ?string} */

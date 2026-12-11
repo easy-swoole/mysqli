@@ -72,7 +72,7 @@ final class QueryCompiler
     }
 
     /**
-     * @param array{bool, bool} $quoteMode
+     * @param array{0: bool, 1: bool, big5?: true} $quoteMode
      * @return array{?CompiledQuery, ?CompiledQuery} 计数语句、数据语句
      */
     public function compileSelect(
@@ -145,7 +145,7 @@ final class QueryCompiler
         return $operation;
     }
 
-    /** @param array{bool, bool} $quoteMode */
+    /** @param array{0: bool, 1: bool, big5?: true} $quoteMode */
     private function compileCount(
         SqlBuffer $buffer,
         QueryParts $parts,
@@ -175,7 +175,7 @@ final class QueryCompiler
     /**
      * @param 'INSERT'|'REPLACE'|'UPDATE'|'DELETE' $statement
      * @param array{sql: string, name: string, target: ?string, baseName: ?string} $table
-     * @param array{bool, bool} $quoteMode
+     * @param array{0: bool, 1: bool, big5?: true} $quoteMode
      * @param array<string, true>|null $fields
      */
     public function compileWriteQuery(

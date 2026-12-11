@@ -38,7 +38,6 @@ final class TlsOptions
         // 按 RFC 6066，SNI 只携带 DNS 名，不发送 IP 字面量；同时去除 DNS 名末尾的根域点。
         $serverName = filter_var($name, FILTER_VALIDATE_IP) !== false ? '' : rtrim($name, '.');
         $options = [
-            'open_ssl' => true,
             'ssl_verify_peer' => in_array($mode, [TlsMode::VerifyCA, TlsMode::VerifyIdentity], true),
             'ssl_allow_self_signed' => false,
             // SWOOLE_SNI_COMPAT：身份校验与 SNI 分开；5.1.8、6.2.4 仍需 TlsHandshake 补充分离逻辑。

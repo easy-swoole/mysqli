@@ -36,8 +36,8 @@ class QueryBuilder
     /** @var State 写时复制状态；克隆对象不会共享可变状态对象。 */
     private array $pending = PendingQuery::DEFAULTS;
     private ?CompiledQuery $compiled = null;
-    private bool $noBackslashEscapes = false;
-    private bool $ansiQuotes = false;
+    /** @var array{0: bool, 1: bool, big5?: true} NO_BACKSLASH_ESCAPES、ANSI_QUOTES 和可选的 Big5 扫描模式。 */
+    private array $quoteMode = [false, false];
 
     const TS_OP_START = 1;
     const TS_OP_COMMIT = 2;
@@ -611,14 +611,25 @@ class QueryBuilder
     /** 指定拆分 SQL 表达式列表时是否按 NO_BACKSLASH_ESCAPES 解释引号。 */
     public function noBackslashEscapes(bool $enabled = true): QueryBuilder
     {
-        $this->noBackslashEscapes = $enabled;
+        $this->quoteMode[0] = $enabled;
         return $this;
     }
 
     /** 会话开启 ANSI_QUOTES 时，将双引号按标识符规则处理。 */
     public function ansiQuotes(bool $enabled = true): QueryBuilder
     {
-        $this->ansiQuotes = $enabled;
+        $this->quoteMode[1] = $enabled;
+        return $this;
+    }
+
+    /** 按 MySQL Big5 字符边界拆分字段和展开调试 SQL。 */
+    public function big5(bool $enabled = true): QueryBuilder
+    {
+        if ($enabled) {
+            $this->quoteMode['big5'] = true;
+        } else {
+            unset($this->quoteMode['big5']);
+        }
         return $this;
     }
 
@@ -630,7 +641,7 @@ class QueryBuilder
             if ($columns !== null && $columns !== []) {
                 $first = reset($columns);
                 $columns = $first instanceof Expression ? $first
-                    : SqlList::firstForMode($first, $this->noBackslashEscapes, $this->ansiQuotes);
+                    : SqlList::firstColumn($first, $this->quoteMode);
             }
         } elseif (!is_string($columns) && !($columns instanceof Expression)) {
             throw new \TypeError('Column must be a string, Expression or null');
@@ -1004,7 +1015,7 @@ class QueryBuilder
         );
         return (new QueryCompiler())->compileSelect(
             $buffer, PendingQuery::parts($state), $projection, $state['queryOptions'],
-            $numRows ?? $state['limit'], [$this->noBackslashEscapes, $this->ansiQuotes], $quotedCountAlias, $includeData,
+            $numRows ?? $state['limit'], $this->quoteMode, $quotedCountAlias, $includeData,
         );
     }
 
@@ -1027,7 +1038,7 @@ class QueryBuilder
         $compiled = (new QueryCompiler())->compileWriteQuery(
             $statement, $reference, PendingQuery::parts($state), $state['queryOptions'],
             $numRows ?? $state['limit'], $tableData, $allowedFields, $batch,
-            [$this->noBackslashEscapes, $this->ansiQuotes]
+            $this->quoteMode
         );
         return $this->publishBuild($compiled);
     }
@@ -1035,7 +1046,7 @@ class QueryBuilder
     private function completeBuild(string $sql, array $parameters, ?int $operation): QueryBuilder
     {
         $query = new CompiledQuery($sql, $parameters, $this->pending['queryOptions'], $operation,
-            quoteMode: [$this->noBackslashEscapes, $this->ansiQuotes]);
+            quoteMode: $this->quoteMode);
         return $this->publishBuild($query);
     }
 

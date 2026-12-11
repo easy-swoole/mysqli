@@ -30,6 +30,20 @@ SQL, $builder->getLastQuery());
         self::assertSame([42, "O'Reilly\\"], $builder->getLastBindParams());
     }
 
+    public function testBig5ModeSurvivesResetAndIsCapturedByCompiledQuery(): void
+    {
+        $name = "\xB3\x5C";
+        $identifier = "`col\xB3\x60,?`";
+        $builder = (new QueryBuilder())->big5()->reset();
+        $builder->fields($identifier . ', id')->getColumn('records');
+        self::assertSame("SELECT  $identifier FROM `records`", $builder->getLastPrepareQuery());
+        $sql = "SELECT '$name', $identifier, ?";
+        $compiled = $builder->raw($sql, [$name])->getLastCompiledQuery();
+        $builder->big5(false)->raw('SELECT ?', [$name]);
+        self::assertSame("SELECT '$name', $identifier, '$name'", $compiled->toDebugSql());
+        self::assertSame("SELECT '" . addslashes($name) . "'", $builder->getLastQuery());
+    }
+
     public function testDebugSqlAndListSplittingShareQuotedBoundaries(): void
     {
         $literal = "'prefix" . chr(92) . "\n" . "suffix,?''x'";

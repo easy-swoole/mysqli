@@ -109,6 +109,7 @@ final class TransactionLossTest extends TestCase
         self::assertTrue($connection->isTransactionLost());
         $builder = (new QueryBuilder())->raw('SELECT 99 AS value');
         $lostAt = null;
+        $expectedMessage = $mode === 'server idle timeout' ? 'The client was disconnected by the server' : $first->getMessage();
         foreach ([fn() => $client->rawQuery('SELECT 99 AS value'), fn() => $client->query($builder),
             fn() => $client->prepare('SELECT 99 AS value'), fn() => $client->rawIterate('SELECT 99 AS value'),
             fn() => $client->iterate($builder), fn() => $client->connect(),
@@ -121,7 +122,7 @@ final class TransactionLossTest extends TestCase
                 self::assertNull($error->getPrevious());
                 self::assertSame($first::class, $error->getCauseClass());
                 self::assertSame($first->getCode(), $error->getCauseCode());
-                self::assertSame($first->getMessage(), $error->getCauseMessage());
+                self::assertSame($expectedMessage, $error->getCauseMessage());
                 self::assertStringContainsString('(caused by ', $error->getMessage());
                 self::assertGreaterThanOrEqual($before, $error->getLostAt());
                 self::assertLessThanOrEqual($after, $error->getLostAt());

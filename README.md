@@ -198,7 +198,7 @@ Swoole 支持 `Coroutine::setTimeLimit()` 时，协程执行时限在 MySQL 收�
 
 事务期间断线或查询超时时，发现断线的操作会抛出原始连接或超时异常。后续查询、预处理、旧 Statement 执行、`connect()`、提交和回滚会抛出 `EasySwoole\Mysqli\Exception\TransactionLostException`。连接的 `close()` 清除事务丢失标记。
 
-`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；驱动仅在会话状态中保存首次失效的标量摘要（不持有原异常对象，避免与连接形成引用环或滞留堆栈内存）。后续拒绝操作抛出的 `TransactionLostException` 会在 `getMessage()` 末尾附带简短根因摘要，并提供 `getCauseClass(): ?string`、`getCauseCode(): int|string|null`、`getCauseMessage(): ?string` 和 `getLostAt(): ?float`（驱动首次记录事务失效的 Unix 时间戳，单位秒含小数，不是服务端实际断线时间）。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
+`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；驱动仅在会话状态中保存首次失效的标量摘要（不持有原异常对象，避免与连接形成引用环或滞留堆栈内存）。后续拒绝操作抛出的 `TransactionLostException` 会在 `getMessage()` 末尾附带简短根因摘要，并提供 `getCauseClass(): ?string`、`getCauseCode(): int|string|null`、`getCauseMessage(): ?string` 和 `getLostAt(): ?float`（驱动首次记录事务失效的 Unix 时间戳，单位秒含小数，不是服务端实际断线时间）。收到服务端断连错误时，摘要优先保留 MySQL 返回的原因文本。首次异常仍包含命令上下文。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
 
 ```php
 try {
@@ -529,6 +529,12 @@ $builder->getScalar('orders', QueryBuilder::rawExpression('SUM(CASE WHEN status 
 - 会话开启 `ANSI_QUOTES` 时，用 `$builder->ansiQuotes()` 让字段列表、分组列表和调试 SQL 将双引号视为标识符引用。该设置默认关闭，可与 `noBackslashEscapes()` 独立使用。调试 SQL 沿用构建时的设置。
 - `getScalar()` 固定 LIMIT 1。两个方法仍返回构造器，需交给 `Client::query()` 执行；`getScalar()` 不会把执行结果自动转换为 PHP 标量。
 
+### `big5(bool $enabled = true)`
+
+MySQL 连接使用 `charset=big5` 且 SQL 或绑定字符串采用 Big5 字节时，在构造前调用 `$builder->big5()`。例如 `$builder->big5()->fields($big5FieldList)->getColumn('orders')` 按 Big5 字符边界选取首列。`getLastQuery()` 和 `CompiledQuery::toDebugSql()` 也按构建时的模式展开参数。连接字符集通过 `Config` 或 `set_charset()` 单独设置。
+
+此设置默认关闭，跨 `reset()` 和后续查询保留，调用 `big5(false)` 可关闭。可与 `ansiQuotes()`、`noBackslashEscapes()` 组合使用。
+
 ### `selectRaw(string $sql, array $parameters = [])`
 
 ```php
@@ -824,7 +830,7 @@ $builder->where('u.id', 1)->update('users u', [
 - UPDATE 字段支持 `字段`、`别名.字段`、`数据库.表.字段` 及正确引用的各段，已加反引号的字段不会被再次引用。名称本身包含点时用单个引用名，例如 `` `odd.name` ``。
 - 使用普通查询构造器构建 UPDATE 或 DELETE。在 `QueryBuilder::subQuery()` 创建的构造器上调用 `update()` 或 `delete()` 会抛出 `LogicException`。
 - `inc()`、`dec()` 和省略参数或传入 `null` 的 `not()` 引用当前字段。为 `not()` 指定其他字段时传入字符串。`func($sql, $bindParams)` 的绑定值使用数组，省略参数或传入 `null` 表示没有绑定值。
-- `inc()`、`dec()` 的浮点步长保留传入的双精度值。需要指定精确的十进制步长时可传字符串，例如 `inc('0.000001')`。
+- `inc()`、`dec()` 的浮点步长优先生成普通十进制数，避免科学计数法使 DECIMAL 加减丢失精度。展开后整数部分或小数部分超过 65 位时保留科学计数法，例如 `1.0E-300`，由 MySQL 按 DOUBLE 运算。需要指定精确的十进制步长时可传字符串，例如 `inc('0.000001')`。
 - `fields()` 可限制赋值列。UPDATE 至少需要一个可写字段，过滤后无列会抛出 `InvalidArgumentException`。
 
 ### `fromSub($subquery, $alias)` / `getFromSub($subquery, $alias, $numRows = null, $columns = null)`
@@ -1346,7 +1352,7 @@ $builder->where('id', $id)->nowait()->get('orders');
 
 | 标记或位置 | 保留原因 | 停止支持 5.1 后的处理 |
 | --- | --- | --- |
-| `SWOOLE_51_COMPAT`，`TlsHandshake::enableWithOptions()` 初始化 | 5.1 在握手时才创建 SSL_CTX，且只有开启验证才加载 CA；因此握手前始终保持验证开启 | 可重新评估初始化流程。当前 `Client::enableSSL()` 还负责可靠提供原生错误码；只要继续使用该方法，保存配置前移除 `open_ssl` 的步骤在 6.2 中也必须保留，不能单独删除 |
+| `SWOOLE_51_COMPAT`，`TlsHandshake::enableWithOptions()` 初始化 | 5.1 在握手时才创建 SSL_CTX，且只有开启验证才加载 CA；因此握手前始终保持验证开启 | 可重新评估初始化流程。当前 `Client::enableSSL()` 还负责可靠提供原生错误码；握手仍须在发送 MySQL SSLRequest 后发起 |
 | `SWOOLE_51_BUILD`，Dockerfile 的 `5.*` 分支 | 为 5.1 构建显式添加 `--enable-openssl` | 确认矩阵不再构建任何 5.x 版本后，可以删除该 `case` 分支，继续校验目标运行时具有 OpenSSL/TLS 能力 |
 | `SWOOLE_SNI_COMPAT`，`TlsHandshake` 的握手恢复与证书复核、`TlsOptions` | 已验证 5.1.8 和 6.2.4 都会根据 SNI 执行原生主机名检查，需要分开实现 VerifyCA 和 VerifyIdentity | 继续保留。只有目标 Swoole 已正确支持 SNI 与身份校验分离，并通过相应用例后，才能简化此流程；停止支持 5.1 本身不足以删除这些分支 |
 | `method_exists()`、TLS 常量检查 | 检查扩展是否编译了所需 OpenSSL 方法和协议能力 | 属于通用能力检查，继续保留 |

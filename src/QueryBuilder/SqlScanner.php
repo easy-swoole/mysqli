@@ -7,6 +7,19 @@ namespace EasySwoole\Mysqli\QueryBuilder;
 /** @internal 按原始字符串偏移查找引号之外的指定字符。 */
 final class SqlScanner
 {
+    // MySQL big5 字符集的双字节范围，尾字节可能是 ASCII 反斜杠或反引号。
+    public const BIG5_PAIR = '[\xA1-\xF9][\x40-\x7E\xA1-\xFE]';
+
+    /** @param array{0: bool, 1: bool, big5?: true} $mode */
+    public static function tokens(string $sql, string $tokens, array $mode): \Generator
+    {
+        if ($mode['big5'] ?? false) {
+            // 扫描副本保留字节偏移，调用方始终从原 SQL 截取文本。
+            $sql = preg_replace('~' . self::BIG5_PAIR . '~', 'xx', $sql);
+        }
+        return self::tokensForMode($sql, $tokens, $mode[0], $mode[1]);
+    }
+
     /** @return \Generator<int, string> */
     public static function tokensForMode(
         string $sql,

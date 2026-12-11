@@ -56,7 +56,7 @@ final class TlsVersionTest extends TestCase
             'tlsVersions' => $versions,
         ]));
 
-        self::assertTrue($options['open_ssl']);
+        self::assertArrayNotHasKey('open_ssl', $options);
         self::assertSame($expected, $options['ssl_protocols']);
         self::assertFalse($options['ssl_verify_peer']);
     }

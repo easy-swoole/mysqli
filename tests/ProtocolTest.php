@@ -1395,15 +1395,23 @@ final class ProtocolTest extends TestCase
             $client->connect();
             $connection = $client->mysqlClient();
             self::assertTrue($connection->begin_transaction());
+            $sql = 'SELECT id FROM items WHERE id IN (' . implode(',', range(1, 100)) . ')';
             try {
-                $client->rawQuery('SELECT 1');
+                $client->rawQuery($sql);
                 self::fail('Expected idle disconnect');
             } catch (\EasySwoole\Mysqli\Exception\Exception $error) {
                 self::assertSame(4031, $error->getCode());
                 self::assertStringContainsString('inactivity', $error->getMessage());
+                self::assertStringContainsString($sql, $error->getMessage());
                 self::assertSame(4031, $connection->errno);
                 self::assertFalse($connection->isConnected());
                 self::assertTrue($connection->isTransactionLost());
+                try {
+                    $connection->rollback();
+                    self::fail('Expected the lost transaction to reject rollback');
+                } catch (\EasySwoole\Mysqli\Exception\TransactionLostException $lost) {
+                    self::assertSame($connection->error, $lost->getCauseMessage());
+                }
             } finally {
                 $client->close();
             }
