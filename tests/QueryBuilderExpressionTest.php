@@ -52,6 +52,20 @@ final class QueryBuilderExpressionTest extends TestCase
         }
     }
 
+    public function testIncrementAndDecrementRejectNonFiniteFloats(): void
+    {
+        foreach ([INF, -INF, NAN] as $invalid) {
+            foreach (['inc', 'dec'] as $method) {
+                try {
+                    QueryBuilder::$method($invalid);
+                    self::fail("Expected {$method}() to reject non-finite float");
+                } catch (\EasySwoole\Mysqli\Exception\Exception $error) {
+                    self::assertSame("Argument supplied to {$method} must be a positive number", $error->getMessage());
+                }
+            }
+        }
+    }
+
     public function testSelectRawStartsSelectionAndAppendsWithoutDefaultStar(): void
     {
         $builder = (new QueryBuilder())->selectRaw("CONCAT('?', ?, ?) AS label", ['first', 'second'])

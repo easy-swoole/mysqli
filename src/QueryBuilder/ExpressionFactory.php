@@ -27,7 +27,7 @@ final class ExpressionFactory
 
     private static function stepValue(mixed $num, string $method): string
     {
-        if (!is_numeric($num) || $num <= 0) {
+        if (!is_numeric($num) || (is_float($num) && !is_finite($num)) || $num <= 0) {
             throw new Exception("Argument supplied to {$method} must be a positive number");
         }
         // 浮点数用可还原原值的最短表示；十进制字符串保留调用方给定的精度。
