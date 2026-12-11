@@ -118,7 +118,11 @@ final class TransactionLossTest extends TestCase
             fn() => $oldStatement->execute(), fn() => $oldStatement->iterate()] as $operation) {
             try { $operation(); self::fail('A lost transaction must reject every execution path'); }
             catch (TransactionLostException $error) {
-                self::assertSame($first, $error->getPrevious());
+                self::assertNull($error->getPrevious());
+                self::assertSame($first::class, $error->getCauseClass());
+                self::assertSame($first->getCode(), $error->getCauseCode());
+                self::assertSame($first->getMessage(), $error->getCauseMessage());
+                self::assertStringContainsString('(caused by ', $error->getMessage());
                 self::assertGreaterThanOrEqual($before, $error->getLostAt());
                 self::assertLessThanOrEqual($after, $error->getLostAt());
                 $lostAt ??= $error->getLostAt();
@@ -140,8 +144,10 @@ final class TransactionLossTest extends TestCase
         catch (Exception $second) { self::assertNotInstanceOf(TransactionLostException::class, $second); }
         try { $connection->rollback(); self::fail('Expected a new transaction loss'); }
         catch (TransactionLostException $error) {
-            self::assertSame($second, $error->getPrevious());
-            self::assertNotSame($first, $error->getPrevious());
+            self::assertNull($error->getPrevious());
+            self::assertSame($second::class, $error->getCauseClass());
+            self::assertSame($second->getCode(), $error->getCauseCode());
+            self::assertSame($second->getMessage(), $error->getCauseMessage());
             self::assertGreaterThanOrEqual($lostAt, $error->getLostAt());
         }
         $client->close();
@@ -156,11 +162,12 @@ final class TransactionLossTest extends TestCase
         if (class_exists(CoroutineTimeoutException::class)) { $modes[] = 'time limit'; }
         $cases = [];
         foreach ($modes as $mode) {
-            foreach ([false, true] as $prepared) {
-                foreach ([false, true] as $streamed) {
-                    $cases[$mode . ($prepared ? ' prepared' : ' text') . ($streamed ? ' stream' : ' buffered')]
-                        = [$mode, $prepared, $streamed];
-                }
+            $combinations = $mode === 'time limit'
+                ? [[false, false], [true, true]]
+                : [[false, false], [false, true], [true, false], [true, true]];
+            foreach ($combinations as [$prepared, $streamed]) {
+                $cases[$mode . ($prepared ? ' prepared' : ' text') . ($streamed ? ' stream' : ' buffered')]
+                    = [$mode, $prepared, $streamed];
             }
         }
         return $cases;

@@ -14,7 +14,9 @@ final class SessionState
     private bool $connected = false;
     private bool $inTransaction = false;
     private bool $transactionLost = false;
-    private ?\Throwable $transactionFailure = null;
+    private ?string $transactionFailureClass = null;
+    private int|string|null $transactionFailureCode = null;
+    private ?string $transactionFailureMessage = null;
     private ?float $transactionLostAt = null;
     private int $generation = 0;
 
@@ -28,12 +30,19 @@ final class SessionState
     public function disconnected(bool $intentional = false, ?\Throwable $cause = null): void
     {
         if ($intentional) {
-            $this->transactionFailure = null;
+            $this->transactionFailureClass = null;
+            $this->transactionFailureCode = null;
+            $this->transactionFailureMessage = null;
             $this->transactionLostAt = null;
         } elseif (!$this->transactionLost && $this->inTransaction) {
-            // 仅记录首次失效；后续拒绝操作和重复清理不能覆盖原始原因。
-            $this->transactionFailure = $cause;
+            // 仅记录首次失效的标量摘要，不持有原异常对象，避免与连接形成引用环。
             $this->transactionLostAt = microtime(true);
+            if ($cause !== null) {
+                $this->transactionFailureClass = $cause::class;
+                $code = $cause->getCode();
+                $this->transactionFailureCode = is_int($code) || is_string($code) ? $code : null;
+                $this->transactionFailureMessage = self::normalizeCauseMessage($cause->getMessage());
+            }
         }
         $this->transactionLost = !$intentional
             && ($this->transactionLost || $this->inTransaction);
@@ -62,11 +71,43 @@ final class SessionState
     public function assertUsable(): void
     {
         if ($this->transactionLost) {
+            $message = 'MySQL transaction was lost; explicitly close the connection before starting a new session';
+            if ($this->transactionFailureClass !== null) {
+                $message .= ' (caused by ' . self::formatCauseSummary(
+                    $this->transactionFailureClass,
+                    $this->transactionFailureCode,
+                    $this->transactionFailureMessage ?? '',
+                ) . ')';
+            }
             throw new TransactionLostException(
-                'MySQL transaction was lost; explicitly close the connection before starting a new session',
-                previous: $this->transactionFailure,
+                $message,
                 lostAt: $this->transactionLostAt,
+                causeClass: $this->transactionFailureClass,
+                causeCode: $this->transactionFailureCode,
+                causeMessage: $this->transactionFailureMessage,
             );
         }
+    }
+
+    private static function normalizeCauseMessage(string $message): string
+    {
+        $detail = trim((string) preg_replace('/\s+/', ' ', $message));
+        if (preg_match('//u', $detail) === 1) {
+            if (preg_match('/\A(.{197}).{4,}\z/su', $detail, $matches) === 1) {
+                return $matches[1] . '...';
+            }
+            return $detail;
+        }
+        if (strlen($detail) > 200) {
+            return substr($detail, 0, 197) . '...';
+        }
+        return $detail;
+    }
+
+    private static function formatCauseSummary(string $class, int|string|null $code, string $detail): string
+    {
+        $shortClass = ($pos = strrpos($class, '\\')) !== false ? substr($class, $pos + 1) : $class;
+        $label = $code !== null && $code !== 0 && $code !== '' ? "{$shortClass}#{$code}" : $shortClass;
+        return $detail === '' ? $label : "{$label}: {$detail}";
     }
 }

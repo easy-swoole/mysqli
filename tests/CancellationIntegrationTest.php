@@ -89,7 +89,10 @@ final class CancellationIntegrationTest extends TestCase
         } catch (Exception $failure) {
             if ($transaction) {
                 self::assertInstanceOf(TransactionLostException::class, $failure);
-                self::assertSame($error, $failure->getPrevious());
+                self::assertNull($failure->getPrevious());
+                self::assertSame($error::class, $failure->getCauseClass());
+                self::assertSame($error->getCode(), $failure->getCauseCode());
+                self::assertSame($error->getMessage(), $failure->getCauseMessage());
                 self::assertNotNull($failure->getLostAt());
             }
             else { self::assertStringContainsString('call connect() first', $failure->getMessage()); }
@@ -98,7 +101,10 @@ final class CancellationIntegrationTest extends TestCase
             foreach ([fn() => $connection->connect(), fn() => $connection->commit(), fn() => $connection->rollback()] as $operation) {
                 try { $operation(); self::fail('A lost transaction requires explicit close'); }
                 catch (TransactionLostException $failure) {
-                    self::assertSame($error, $failure->getPrevious());
+                    self::assertNull($failure->getPrevious());
+                    self::assertSame($error::class, $failure->getCauseClass());
+                    self::assertSame($error->getCode(), $failure->getCauseCode());
+                    self::assertSame($error->getMessage(), $failure->getCauseMessage());
                     self::assertNotNull($failure->getLostAt());
                 }
             }

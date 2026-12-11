@@ -198,19 +198,21 @@ Swoole 支持 `Coroutine::setTimeLimit()` 时，协程执行时限在 MySQL 收�
 
 事务期间断线或查询超时时，发现断线的操作会抛出原始连接或超时异常。后续查询、预处理、旧 Statement 执行、`connect()`、提交和回滚会抛出 `EasySwoole\Mysqli\Exception\TransactionLostException`。连接的 `close()` 清除事务丢失标记。
 
-`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；后续拒绝操作抛出的 `TransactionLostException::getPrevious()` 保留该原始异常对象，可读取其类型、消息、错误码和堆栈。`getLostAt(): ?float` 返回驱动首次记录事务失效的 Unix 时间戳（秒，含小数），不是服务端实际断线时间。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
+`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；驱动仅在会话状态中保存首次失效的标量摘要（不持有原异常对象，避免与连接形成引用环或滞留堆栈内存）。后续拒绝操作抛出的 `TransactionLostException` 会在 `getMessage()` 末尾附带简短根因摘要，并提供 `getCauseClass(): ?string`、`getCauseCode(): int|string|null`、`getCauseMessage(): ?string` 和 `getLostAt(): ?float`（驱动首次记录事务失效的 Unix 时间戳，单位秒含小数，不是服务端实际断线时间）。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
 
 ```php
 try {
     $connection->rollback();
 } catch (\EasySwoole\Mysqli\Exception\TransactionLostException $error) {
-    $cause = $error->getPrevious();
+    $causeClass = $error->getCauseClass();
+    $causeCode = $error->getCauseCode();
+    $causeMessage = $error->getCauseMessage();
     $lostAt = $error->getLostAt();
-    // 日志记录整个 $error 异常链；$cause 为首次失效异常，可读取其类型、错误码和消息。
+    // $error->getMessage() 已包含简短根因摘要，也可按结构化字段记录。
 }
 ```
 
-如果驱动仅观察到 Socket 已关闭，或因未读完的结果流被主动关闭而使会话失效，没有对应的原始异常，`getPrevious()` 返回 `null`，不猜测根因。显式 `close()` 同时清除标记和保存的诊断上下文，之后 `connect()` 建立的新会话不继承旧原因；已交给调用方的异常对象保持原值。MySQL 错误 1213 表示死锁导致服务端回滚事务，与连接失效不同，不设置此事务丢失标记。业务层应优先保留首次执行异常，避免清理阶段的异常将其覆盖。
+如果驱动仅观察到 Socket 已关闭、因未读完的结果流被主动关闭，或在语句清理阶段因超时预算耗尽而使会话失效，没有对应的原始异常，`getCauseClass()`、`getCauseCode()` 和 `getCauseMessage()` 均返回 `null`，消息也不附带猜测的根因。显式 `close()` 同时清除标记和保存的诊断上下文，之后 `connect()` 建立的新会话不继承旧原因；已交给调用方的异常对象保持原值。MySQL 错误 1213 表示死锁导致服务端回滚事务，与连接失效不同，不设置此事务丢失标记。业务层应优先保留首次执行异常，避免清理阶段的异常将其覆盖。
 
 `QueryBuilder::startTransaction()`、`commit()` 和 `rollback()` 构建事务命令，再通过同一个 `Client::query()` 执行。开启事务使用文本协议，提交和回滚沿用服务端预处理。例如，先调用 `$builder->startTransaction()`，再调用 `$client->query($builder)`。这些构建方法返回 `void`。
 

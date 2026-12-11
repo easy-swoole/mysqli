@@ -214,7 +214,10 @@ final class TransactionTest extends TestCase
                     self::fail('Lost transaction must block execution');
                 } catch (\EasySwoole\Mysqli\Exception\TransactionLostException $error) {
                     self::assertFalse($connection->isConnected());
-                    self::assertSame($first, $error->getPrevious());
+                    self::assertNull($error->getPrevious());
+                    self::assertSame($first::class, $error->getCauseClass());
+                    self::assertSame($first->getCode(), $error->getCauseCode());
+                    self::assertSame($first->getMessage(), $error->getCauseMessage());
                     self::assertNotNull($error->getLostAt());
                 }
             }
@@ -255,7 +258,10 @@ final class TransactionTest extends TestCase
                 fn() => $writer->mysqlClient()->commit(), fn() => $writer->mysqlClient()->rollback()] as $operation) {
                 try { $operation(); self::fail('Expected blocked transaction operation'); }
                 catch (\EasySwoole\Mysqli\Exception\TransactionLostException $error) {
-                    self::assertSame($first, $error->getPrevious());
+                    self::assertNull($error->getPrevious());
+                    self::assertSame($first::class, $error->getCauseClass());
+                    self::assertSame($first->getCode(), $error->getCauseCode());
+                    self::assertSame($first->getMessage(), $error->getCauseMessage());
                     self::assertNotNull($error->getLostAt());
                 }
             }
