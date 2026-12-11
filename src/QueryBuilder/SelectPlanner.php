@@ -8,17 +8,22 @@ use EasySwoole\Mysqli\Expression;
 use EasySwoole\Mysqli\QueryBuilder;
 
 /**
- * @internal 无状态 SELECT 查询规划。
+ * @internal 按构建器的标识符规则规划 SELECT。
  */
 final class SelectPlanner
 {
     /** @return array{sql: string, params: array, alias: string} */
     public static function fromSub(?CompiledQuery $query, string $alias): array
     {
+        return self::derivedSource($query, $alias, IdentifierSyntax::Standard);
+    }
+
+    public static function derivedSource(?CompiledQuery $query, string $alias, IdentifierSyntax $identifiers): array
+    {
         if ($query === null || preg_match('/\A\s*(?:SELECT\b|WITH\b|\()/i', $query->sql) !== 1) {
             throw new \InvalidArgumentException('FROM requires a built SELECT query');
         }
-        $quotedAlias = TableReference::identifier($alias);
+        $quotedAlias = $identifiers->identifier($alias);
         return ['sql' => SqlList::parenthesized($query->sql) . ' AS ' . $quotedAlias,
             'params' => $query->parameters, 'alias' => $alias];
     }
@@ -28,6 +33,11 @@ final class SelectPlanner
      * @return array{sql: string, params: array, alias: ?string}
      */
     public static function subqueryReference(QueryBuilder $builder, bool $derivedTable): array
+    {
+        return self::subquery($builder, $derivedTable, IdentifierSyntax::Standard);
+    }
+
+    public static function subquery(QueryBuilder $builder, bool $derivedTable, IdentifierSyntax $identifiers): array
     {
         $query = $builder->getSubQuery();
         $sql = $query['query'] ?? null;
@@ -40,7 +50,7 @@ final class SelectPlanner
             if ($alias === null || $alias === '') {
                 throw new \InvalidArgumentException('JOIN subqueries require an alias');
             }
-            $sql .= ' ' . TableReference::identifier($alias);
+            $sql .= ' ' . $identifiers->identifier($alias);
         } elseif ($alias !== null && $alias !== '') {
             throw new \InvalidArgumentException('Condition and value subqueries must not have an alias');
         }
@@ -58,6 +68,13 @@ final class SelectPlanner
         ?array $fromSource,
         array $indexHints,
     ): array {
+        return self::source($tableName, $columns, $prefix, $fromSource, $indexHints, IdentifierSyntax::Standard);
+    }
+
+    public static function source(
+        mixed $tableName, mixed $columns, mixed $prefix, ?array $fromSource, array $indexHints,
+        IdentifierSyntax $identifiers,
+    ): array {
         $select = new SqlBuffer('');
         $projection = $columns === null ? null : SelectCompiler::columns($columns, $select);
         if ($fromSource !== null) {
@@ -74,15 +91,21 @@ final class SelectPlanner
             if (!is_string($tableName) || trim($tableName) === '') {
                 throw new \InvalidArgumentException('SELECT requires a table or a FROM subquery');
             }
-            ['sql' => $tableSql, 'name' => $table] = TableReference::resolve($tableName, $prefix);
+            ['sql' => $tableSql, 'name' => $table] = $identifiers->resolve($tableName, $prefix);
         }
-        $select->sql = ' FROM ' . $tableSql . TableReference::indexHints($indexHints);
+        $select->sql = ' FROM ' . $tableSql . $identifiers->indexHints($indexHints);
         $select->tableName = $table;
         return [$select, $projection];
     }
 
     public static function aggregateExpression(string $function, string|Expression $column, string $alias, bool $hasUnion): Expression
     {
+        return self::aggregate($function, $column, $alias, $hasUnion, IdentifierSyntax::Standard);
+    }
+
+    public static function aggregate(
+        string $function, string|Expression $column, string $alias, bool $hasUnion, IdentifierSyntax $identifiers,
+    ): Expression {
         $function = strtoupper(trim($function));
         if (!in_array($function, ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'], true)) {
             throw new \InvalidArgumentException('Unsupported aggregate function');
@@ -91,9 +114,9 @@ final class SelectPlanner
             throw new \InvalidArgumentException('Use fromSub() to aggregate an entire UNION');
         }
         $sql = $column instanceof Expression ? $column->getSql()
-            : ($column === '*' && $function === 'COUNT' ? '*' : TableReference::column($column));
+            : ($column === '*' && $function === 'COUNT' ? '*' : $identifiers->column($column));
         $parameters = $column instanceof Expression ? $column->getParameters() : [];
-        return new Expression($function . '(' . $sql . ') AS ' . TableReference::identifier($alias), $parameters);
+        return new Expression($function . '(' . $sql . ') AS ' . $identifiers->identifier($alias), $parameters);
     }
 
 }

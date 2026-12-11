@@ -66,8 +66,8 @@ final class ConditionCompiler
             }
             if (isset($cond['column'])) {
                 [$first, $operator, $second] = $cond['column'];
-                $this->buffer->sql .= ' ' . $cond['concat'] . ' ' . TableReference::column($first)
-                    . ' ' . $operator . ' ' . TableReference::column($second);
+                $this->buffer->sql .= ' ' . $cond['concat'] . ' ' . $this->buffer->identifiers->column($first)
+                    . ' ' . $operator . ' ' . $this->buffer->identifiers->column($second);
                 continue;
             }
             if (isset($cond['expression'])) {
@@ -82,7 +82,7 @@ final class ConditionCompiler
                 $field = $field->getSql();
             } elseif (!$on && $value !== ConditionValue::Raw
                 && strpos($field, '(') === false && strpos($field, '?') === false) {
-                $field = TableReference::column($field);
+                $field = $this->buffer->identifiers->column($field);
             }
             $this->buffer->sql .= ' ' . $concat . ' ' . $field;
             $this->appendValue($operator, $value, $on ? null : $field);

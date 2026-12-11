@@ -10,14 +10,10 @@ final class SqlScanner
     // MySQL big5 字符集的双字节范围，尾字节可能是 ASCII 反斜杠或反引号。
     public const BIG5_PAIR = '[\xA1-\xF9][\x40-\x7E\xA1-\xFE]';
 
-    /** @param array{0: bool, 1: bool, big5?: true} $mode */
-    public static function tokens(string $sql, string $tokens, array $mode): \Generator
+    /** 保留字节偏移，屏蔽双字节字符中与 SQL 标点相同的尾字节。 */
+    public static function maskBig5(string $sql): string
     {
-        if ($mode['big5'] ?? false) {
-            // 扫描副本保留字节偏移，调用方始终从原 SQL 截取文本。
-            $sql = preg_replace('~' . self::BIG5_PAIR . '~', 'xx', $sql);
-        }
-        return self::tokensForMode($sql, $tokens, $mode[0], $mode[1]);
+        return preg_replace('~' . self::BIG5_PAIR . '~', 'xx', $sql);
     }
 
     /** @return \Generator<int, string> */
@@ -27,6 +23,16 @@ final class SqlScanner
         bool $noBackslashEscapes,
         bool $ansiQuotes,
     ): \Generator {
+        return self::tokens($sql, $tokens, [$noBackslashEscapes, $ansiQuotes]);
+    }
+
+    /** @param array{0: bool, 1: bool, big5?: true} $mode */
+    public static function tokens(string $sql, string $tokens, array $mode): \Generator
+    {
+        [$noBackslashEscapes, $ansiQuotes] = $mode;
+        if ($mode['big5'] ?? false) {
+            $sql = self::maskBig5($sql);
+        }
         $special = $tokens . "'\"`";
         $length = strlen($sql);
         for ($offset = 0; $offset < $length; $offset++) {

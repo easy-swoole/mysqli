@@ -85,6 +85,7 @@ final class QueryCompiler
         ?string $quotedCountAlias,
         bool $includeData,
     ): array {
+        $buffer->identifiers = IdentifierSyntax::forMode($quoteMode);
         $conditions = new ConditionCompiler($buffer);
         $select = new SelectCompiler($buffer, $conditions);
         $this->appendSelectBody($parts, $select, $conditions);
@@ -190,6 +191,7 @@ final class QueryCompiler
         array $quoteMode,
     ): CompiledQuery {
         $buffer = self::writeHead($statement, $table, $options, $parts->joins !== []);
+        $buffer->identifiers = IdentifierSyntax::forMode($quoteMode);
         $this->compileWrite($buffer, $parts, $statement, $numRows, $tableData, $fields, $batch);
         return CompiledQuery::fromBuffer($buffer, $options, null, $quoteMode);
     }

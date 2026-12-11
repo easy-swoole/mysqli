@@ -44,10 +44,10 @@ final class WriteCompiler
     }
 
     /** @return array{array<string, string>, \Generator} */
-    private static function prepareBatch(mixed $rows, ?array $allowed): array
+    private function prepareBatch(mixed $rows, ?array $allowed): array
     {
         $rows = self::batchRows($rows, $allowed);
-        $columns = self::insertReferences($rows->current());
+        $columns = $this->insertReferences($rows->current());
         return [$columns, self::alignedRows($rows, $columns)];
     }
 
@@ -64,11 +64,11 @@ final class WriteCompiler
         }
     }
 
-    private static function insertReferences(array $row): array
+    private function insertReferences(array $row): array
     {
         $columns = [];
         foreach ($row as $column => $_) {
-            $columns[$column] = TableReference::identifier($column);
+            $columns[$column] = $this->buffer->identifiers->identifier($column);
         }
         return $columns;
     }
@@ -94,7 +94,7 @@ final class WriteCompiler
         }
         $columns = [];
         foreach (array_keys($row) as $column) {
-            $columns[$column] = is_string($column) ? TableReference::column($column) : TableReference::identifier($column);
+            $columns[$column] = is_string($column) ? $this->buffer->identifiers->column($column) : $this->buffer->identifiers->identifier($column);
         }
         $this->buffer->sql .= ' SET ';
         $this->appendPairs($row, $columns, false);
@@ -104,10 +104,10 @@ final class WriteCompiler
     public function appendInsert(array $tableData, ?array $allowed, bool $batch, ?array $updateColumns): void
     {
         if (self::isBatch($tableData, $batch)) {
-            [$columns, $rows] = self::prepareBatch($tableData, $allowed);
+            [$columns, $rows] = $this->prepareBatch($tableData, $allowed);
         } else {
             $row = self::filterRow($tableData, $allowed);
-            $columns = self::insertReferences($row);
+            $columns = $this->insertReferences($row);
             $rows = [$row];
         }
 
@@ -220,12 +220,12 @@ final class WriteCompiler
             if (!is_string($column)) {
                 throw new \InvalidArgumentException('Implicit duplicate-update columns must be strings');
             }
-            $name = strtolower($column);
+            $name = $this->buffer->identifiers->columnKey($column);
             if (isset($seen[$name])) {
                 throw new \InvalidArgumentException("Duplicate update assignment for column {$column}");
             }
             $seen[$name] = true;
-            $columns[$column] = TableReference::identifier($column);
+            $columns[$column] = $this->buffer->identifiers->identifier($column);
             if ($implicit) {
                 $incoming[] = $column;
             } else {
@@ -238,7 +238,7 @@ final class WriteCompiler
             $table = $this->buffer->baseTableName;
             $alias = $table !== null && strcasecmp($table, '__mysqli_new') === 0 ? '`__mysqli_new_row`' : '`__mysqli_new`';
             $this->buffer->sql .= ' AS ' . $alias;
-            $readQualifier = TableReference::identifier($table) . '.';
+            $readQualifier = $this->buffer->identifiers->identifier($table) . '.';
             // 由 MySQL 解析行别名下的列名，引用已计算的插入值。
             foreach ($incoming as $column) {
                 $values[$column] = new Expression($alias . '.' . $columns[$column]);

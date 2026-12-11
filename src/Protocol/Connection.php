@@ -615,7 +615,10 @@ final class Connection
     private function handleOperationFailure(\Throwable $error, int $writeAttempts): void
     {
         if (!$this->stream->isOpen()) {
-            $this->state->disconnected(cause: $error);
+            // 传输自行关闭时登记断线。服务端 4031 已在处理 ERR 报文时登记。
+            if ($this->state->isConnected()) {
+                $this->state->disconnected(cause: $error);
+            }
             return;
         }
         // 握手完成前的失败也要关闭传输，包括服务端拒绝认证且尚未断开时。

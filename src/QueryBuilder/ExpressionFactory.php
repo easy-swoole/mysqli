@@ -51,7 +51,9 @@ final class ExpressionFactory
             return '0.' . str_repeat('0', -$point) . $digits;
         }
         if ($point >= $length) {
-            return str_pad($digits, $point, '0');
+            $integer = str_pad($digits, $point, '0');
+            // 最多 20 位的整数字面量可能被解析成 BIGINT UNSIGNED；更长的整数本身就是 DECIMAL。
+            return $point <= 20 ? $integer . '.0' : $integer;
         }
         return substr($digits, 0, $point) . '.' . substr($digits, $point);
     }

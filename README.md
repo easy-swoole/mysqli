@@ -198,7 +198,7 @@ Swoole 支持 `Coroutine::setTimeLimit()` 时，协程执行时限在 MySQL 收�
 
 事务期间断线或查询超时时，发现断线的操作会抛出原始连接或超时异常。后续查询、预处理、旧 Statement 执行、`connect()`、提交和回滚会抛出 `EasySwoole\Mysqli\Exception\TransactionLostException`。连接的 `close()` 清除事务丢失标记。
 
-`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；驱动仅在会话状态中保存首次失效的标量摘要（不持有原异常对象，避免与连接形成引用环或滞留堆栈内存）。后续拒绝操作抛出的 `TransactionLostException` 会在 `getMessage()` 末尾附带简短根因摘要，并提供 `getCauseClass(): ?string`、`getCauseCode(): int|string|null`、`getCauseMessage(): ?string` 和 `getLostAt(): ?float`（驱动首次记录事务失效的 Unix 时间戳，单位秒含小数，不是服务端实际断线时间）。收到服务端断连错误时，摘要优先保留 MySQL 返回的原因文本。首次异常仍包含命令上下文。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
+`TransactionLostException` 本身不能证明根因是超时、断网或协程取消。导致失效的首次异常仍原样抛出；驱动仅在会话状态中保存首次失效的标量摘要（不持有原异常对象，避免与连接形成引用环或滞留堆栈内存）。后续拒绝操作抛出的 `TransactionLostException` 会在 `getMessage()` 末尾附带简短根因摘要，并提供 `getCauseClass(): ?string`、`getCauseCode(): int|string|null`、`getCauseMessage(): ?string` 和 `getLostAt(): ?float`（驱动首次记录事务失效的 Unix 时间戳，单位秒含小数，不是服务端实际断线时间）。收到服务端空闲断连错误 4031 时，驱动在读取错误报文时记录事务失效，摘要保留 MySQL 返回的原因文本。首次异常仍包含命令上下文。重复 SQL、提交、回滚或建连尝试不会覆盖首次原因和时间。
 
 ```php
 try {
@@ -526,12 +526,14 @@ $builder->getScalar('orders', QueryBuilder::rawExpression('SUM(CASE WHEN status 
 - 字段参数接受单个 SQL 表达式字符串、Expression 或 `null`。Expression 中的参数随 SELECT 合并。
 - 省略字段时沿用 `fields()` 中的第一项；字符串字段列表只在顶层逗号处分隔，函数参数、引号和反引号中的逗号不会截断表达式，别名及其空白保留。Expression 原样保留绑定参数。
 - 会话开启 `NO_BACKSLASH_ESCAPES` 时，用 `$builder->noBackslashEscapes()` 指定相同的拆分规则。调试 SQL 的占位符识别和字符串引用也使用该查询构建时的规则。该选项随构造器保留，可用 `noBackslashEscapes(false)` 恢复默认规则。会话 SQL 模式由调用方设置。
-- 会话开启 `ANSI_QUOTES` 时，用 `$builder->ansiQuotes()` 让字段列表、分组列表和调试 SQL 将双引号视为标识符引用。该设置默认关闭，可与 `noBackslashEscapes()` 独立使用。调试 SQL 沿用构建时的设置。
+- 会话开启 `ANSI_QUOTES` 时，用 `$builder->ansiQuotes()` 让 `getColumn()` 的字段列表和调试 SQL 将双引号视为标识符引用。该设置默认关闭，可与 `noBackslashEscapes()` 独立使用。调试 SQL 沿用构建时的设置。
 - `getScalar()` 固定 LIMIT 1。两个方法仍返回构造器，需交给 `Client::query()` 执行；`getScalar()` 不会把执行结果自动转换为 PHP 标量。
 
 ### `big5(bool $enabled = true)`
 
 MySQL 连接使用 `charset=big5` 且 SQL 或绑定字符串采用 Big5 字节时，在构造前调用 `$builder->big5()`。例如 `$builder->big5()->fields($big5FieldList)->getColumn('orders')` 按 Big5 字符边界选取首列。`getLastQuery()` 和 `CompiledQuery::toDebugSql()` 也按构建时的模式展开参数。连接字符集通过 `Config` 或 `set_charset()` 单独设置。
+
+表名、列名、别名和索引名按 Big5 字符边界引用。列名含“亡”等尾字节为反引号的字符时，可直接将 Big5 编码的名称传给 `where()` 或写入方法。
 
 此设置默认关闭，跨 `reset()` 和后续查询保留，调用 `big5(false)` 可关闭。可与 `ansiQuotes()`、`noBackslashEscapes()` 组合使用。
 
@@ -724,7 +726,7 @@ $builder->onDuplicate([
 - 由表的 PRIMARY KEY / UNIQUE 约束决定是否冲突；方法不创建唯一索引，也不额外查询是否存在。`upsert()` 与其他构建方法一样返回构造器，实际执行交给 `Client::query()`。
 - 字段列表 `['name']` 表示引用 MySQL 已计算的插入值，插入表达式只求值一次。单行和批量的隐式更新均使用 INSERT 行别名语法，**需要 MySQL 8.0.19 或更高版本**。
 - 显式映射 `['name' => '统一名称']` 表示冲突时统一写入该值，不读取每行的 name。显式值也可使用 Expression 或原有 `func()` 等表达式；固定标量参数在各行插入参数之后绑定。显式值为子查询时，先用无别名的 `QueryBuilder::subQuery()` 构建，再传给 `onDuplicate()` 保存其 SQL 和参数。
-- 重复键赋值按 `$updateColumns` 的顺序执行。每列只能配置一次，例如同时传入 `['name', 'name' => '固定值']` 会在构建时抛出 `InvalidArgumentException`。混用隐式列时，`inc()`、`dec()` 和默认 `not()` 引用目标表当前列。混用隐式列和自定义表达式时，用实际目标表名限定表达式读取的目标列，例如 `orders.baseline`。插入行别名也包含该列时，未限定的 `baseline` 会导致 MySQL 报列名歧义。构造器原样使用 `Expression` 和 `func()` 的 SQL。
+- 重复键赋值按 `$updateColumns` 的顺序执行。开启 `big5()` 时，列名判重只折叠独立的 ASCII 字母，例如“乙”和“兀”可以分别赋值。每列只能配置一次，例如同时传入 `['name', 'name' => '固定值']` 会在构建时抛出 `InvalidArgumentException`。混用隐式列时，`inc()`、`dec()` 和默认 `not()` 引用目标表当前列。混用隐式列和自定义表达式时，用实际目标表名限定表达式读取的目标列，例如 `orders.baseline`。插入行别名也包含该列时，未限定的 `baseline` 会导致 MySQL 报列名歧义。构造器原样使用 `Expression` 和 `func()` 的 SQL。
 - `upsert()` 要求非空行数据和非空更新列。本次重复键更新通过 `$updateColumns` 指定。可以用 `fields()` 筛选待插入的列，筛选后每行的列集合必须一致。放弃失败的构建时，先调用 `reset()` 再组装新查询。
 - 按插入值更新的字段必须在过滤后保留。MySQL 按自己的列名规则解析行别名，例如插入列 `displayName` 可以通过 `displayname` 更新。固定值或表达式更新列由 `$updateColumns` 指定。
 - 重复键更新仅用于 INSERT。与 REPLACE 组合会抛出 `InvalidArgumentException`。构建完成或 `reset()` 后，更新列设置自动清除。
@@ -830,7 +832,7 @@ $builder->where('u.id', 1)->update('users u', [
 - UPDATE 字段支持 `字段`、`别名.字段`、`数据库.表.字段` 及正确引用的各段，已加反引号的字段不会被再次引用。名称本身包含点时用单个引用名，例如 `` `odd.name` ``。
 - 使用普通查询构造器构建 UPDATE 或 DELETE。在 `QueryBuilder::subQuery()` 创建的构造器上调用 `update()` 或 `delete()` 会抛出 `LogicException`。
 - `inc()`、`dec()` 和省略参数或传入 `null` 的 `not()` 引用当前字段。为 `not()` 指定其他字段时传入字符串。`func($sql, $bindParams)` 的绑定值使用数组，省略参数或传入 `null` 表示没有绑定值。
-- `inc()`、`dec()` 的浮点步长优先生成普通十进制数，避免科学计数法使 DECIMAL 加减丢失精度。展开后整数部分或小数部分超过 65 位时保留科学计数法，例如 `1.0E-300`，由 MySQL 按 DOUBLE 运算。需要指定精确的十进制步长时可传字符串，例如 `inc('0.000001')`。
+- `inc()`、`dec()` 的浮点步长优先生成普通十进制数，避免科学计数法使 DECIMAL 加减丢失精度。例如 `dec(1e19)` 生成 `- 10000000000000000000.0`，允许有符号 BIGINT 在范围内减为负数。展开后整数部分或小数部分超过 65 位时保留科学计数法，例如 `1.0E-300`，由 MySQL 按 DOUBLE 运算。需要指定精确的十进制步长时可传字符串，例如 `inc('0.000001')`。
 - `fields()` 可限制赋值列。UPDATE 至少需要一个可写字段，过滤后无列会抛出 `InvalidArgumentException`。
 
 ### `fromSub($subquery, $alias)` / `getFromSub($subquery, $alias, $numRows = null, $columns = null)`
@@ -1399,7 +1401,7 @@ rg -n 'SWOOLE_(51_COMPAT|51_BUILD|SNI_COMPAT)' src tests/docker/Dockerfile
 | `SelectCompiler` | SELECT 的投影、GROUP BY、UNION，以及读写语句共用的 JOIN、ORDER BY、LIMIT 和排序项 |
 | `WriteCompiler` | 批量选项、写入字段过滤、列对齐和值绑定，以及重复键更新 |
 | `SqlBuffer` | 保存 SQL 和按 SQL 出现顺序排列的参数；不再维护未使用的 mysqli 类型字符串 |
-| `TableReference` | 表名及字段引用、表名前缀处理、索引名校验及索引提示渲染 |
+| `TableReference`、`IdentifierSyntax` | 索引名校验、按字符集引用标识符和比较重复键列名、解析表前缀及索引提示 |
 | `SqlList` | 读取选择列表的首项，保留引号和嵌套表达式 |
 | `SqlScanner` | 为列表拆分和调试 SQL 共用引号边界识别 |
 | `Pagination` | 分页参数校验与大整数总数、末页计算 |

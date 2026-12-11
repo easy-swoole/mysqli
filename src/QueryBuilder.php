@@ -8,6 +8,7 @@ use EasySwoole\Mysqli\QueryBuilder\{
     ComparisonOperator,
     ConditionConjunction,
     ExpressionFactory,
+    IdentifierSyntax,
     JoinType,
     LockWaitPolicy,
     PendingQuery,
@@ -201,7 +202,7 @@ class QueryBuilder
     /** pattern 由调用方提供，% 和 _ 保持 SQL 通配符含义。 */
     public function whereLike(string $column, string $pattern, ConditionConjunction|string $cond = 'AND'): QueryBuilder
     {
-        return $this->where(TableReference::column($column) . ' LIKE ?', [$pattern], '=', $cond);
+        return $this->where($this->identifiers()->column($column) . ' LIKE ?', [$pattern], '=', $cond);
     }
 
     public function whereExists(QueryBuilder $subquery, ConditionConjunction|string $cond = 'AND'): QueryBuilder
@@ -323,7 +324,7 @@ class QueryBuilder
         }
         $parameters = [];
         if ($joinTable instanceof QueryBuilder) {
-            $source = SelectPlanner::subqueryReference($joinTable, derivedTable: true);
+            $source = SelectPlanner::subquery($joinTable, true, $this->identifiers());
             $conditionKey = $source['alias'];
             $joinTable = '  ' . $source['sql'];
             $parameters = $source['params'];
@@ -333,7 +334,7 @@ class QueryBuilder
             $joinTable = '  ' . $conditionKey . ' ';
         } else {
             $conditionKey = (string)$joinTable;
-            $joinTable = TableReference::resolve($joinTable, $this->prefix, quoteBare: false)['sql'];
+            $joinTable = $this->identifiers()->resolve($joinTable, $this->prefix, quoteBare: false)['sql'];
         }
         $this->pending['joins'][] = [
             'type' => $joinType,
@@ -479,7 +480,7 @@ class QueryBuilder
             if (!is_string($name) || trim($name) === '' || str_contains($name, "\0")) {
                 throw new \InvalidArgumentException('Lock table names must be non-empty strings without NUL bytes');
             }
-            $references[] = TableReference::resolve($name, $this->prefix)['sql'] . ' ' . $this->tableLockMethod;
+            $references[] = $this->identifiers()->resolve($name, $this->prefix)['sql'] . ' ' . $this->tableLockMethod;
         }
         return $this->completeBuild('LOCK TABLES ' . implode(', ', $references), [], self::TS_OP_LOCK_TABLE);
     }
@@ -533,7 +534,7 @@ class QueryBuilder
     /** 按当前表前缀解析可用于限定列名的表名或别名。 */
     public function resolveTableTarget(string $tableName): ?string
     {
-        return TableReference::resolve($tableName, $this->prefix)['target'];
+        return $this->identifiers()->resolve($tableName, $this->prefix)['target'];
     }
 
     /** 设置本次查询是否添加 SQL_CALC_FOUND_ROWS。 */
@@ -547,7 +548,7 @@ class QueryBuilder
     /** 保存带参数的 FROM 子查询快照；使用 get(null) 或 getFromSub() 完成查询。 */
     public function fromSub(QueryBuilder $subquery, string $alias): QueryBuilder
     {
-        $this->pending['fromSource'] = SelectPlanner::fromSub($subquery->getLastCompiledQuery(), $alias);
+        $this->pending['fromSource'] = SelectPlanner::derivedSource($subquery->getLastCompiledQuery(), $alias, $this->identifiers());
         return $this;
     }
 
@@ -582,8 +583,8 @@ class QueryBuilder
     /** 构建聚合 SELECT；UNION 整体聚合应先使用 fromSub()。 */
     public function aggregate(mixed $tableName, string $function, string|Expression $column, string $alias = 'aggregate'): QueryBuilder
     {
-        $expression = SelectPlanner::aggregateExpression(
-            $function, $column, $alias, $this->pending['unionBranches'] !== []
+        $expression = SelectPlanner::aggregate(
+            $function, $column, $alias, $this->pending['unionBranches'] !== [], $this->identifiers()
         );
         $fields = $this->getField() ?? [];
         $fields[] = $expression;
@@ -620,6 +621,11 @@ class QueryBuilder
     {
         $this->quoteMode[1] = $enabled;
         return $this;
+    }
+
+    private function identifiers(): IdentifierSyntax
+    {
+        return IdentifierSyntax::forMode($this->quoteMode);
     }
 
     /** 按 MySQL Big5 字符边界拆分字段和展开调试 SQL。 */
@@ -976,6 +982,7 @@ class QueryBuilder
     {
         $group = new self();
         $group->setPrefix($this->prefix);
+        $group->quoteMode = $this->quoteMode;
         $callback($group);
         if ($group->pending[$source] === []) {
             throw new \InvalidArgumentException($label . ' groups must contain at least one condition');
@@ -1006,12 +1013,13 @@ class QueryBuilder
         ?string $countAlias = null,
         bool $includeData = true,
     ): array {
-        $quotedCountAlias = $countAlias === null ? null : TableReference::identifier($countAlias);
+        $identifiers = $this->identifiers();
+        $quotedCountAlias = $countAlias === null ? null : $identifiers->identifier($countAlias);
         $state = $this->pending;
-        [$buffer, $projection] = SelectPlanner::selectBody(
+        [$buffer, $projection] = SelectPlanner::source(
             $tableName, $columns ?? $state['fields'], $this->prefix,
             $state['fromSource'], ['FORCE' => $state['forceIndexes'],
-                'USE' => $state['useIndexes'], 'IGNORE' => $state['ignoreIndexes']],
+                'USE' => $state['useIndexes'], 'IGNORE' => $state['ignoreIndexes']], $identifiers,
         );
         return (new QueryCompiler())->compileSelect(
             $buffer, PendingQuery::parts($state), $projection, $state['queryOptions'],
@@ -1032,7 +1040,7 @@ class QueryBuilder
             $operation = $statement === 'INSERT' || $statement === 'REPLACE' ? 'INSERT or REPLACE' : $statement;
             throw new \LogicException('A subquery builder cannot build ' . $operation);
         }
-        $reference = TableReference::resolve($tableName, $this->prefix);
+        $reference = $this->identifiers()->resolve($tableName, $this->prefix);
         $state = $this->pending;
         $allowedFields = $batch || $statement === 'DELETE' ? $fields : WriteCompiler::fieldKeys($state['fields']);
         $compiled = (new QueryCompiler())->compileWriteQuery(

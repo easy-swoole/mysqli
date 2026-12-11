@@ -61,6 +61,17 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
             $this->client->query($builder->getOne('qb_fix_step', 'amount')));
     }
 
+    public function testSignedBigintCanCrossZeroWithALargeFloatStep(): void
+    {
+        $this->client->rawQuery('CREATE TEMPORARY TABLE qb_signed_step (balance BIGINT)');
+        $this->client->rawQuery('INSERT INTO qb_signed_step VALUES (9000000000000000001)');
+        $builder = new QueryBuilder();
+        $this->client->query($builder->update('qb_signed_step', ['balance' => QueryBuilder::dec(1e19)]));
+        self::assertSame([['balance' => -999999999999999999]], $this->client->query($builder->getOne('qb_signed_step')));
+        $this->client->query($builder->update('qb_signed_step', ['balance' => QueryBuilder::inc(1e19)]));
+        self::assertSame([['balance' => 9000000000000000001]], $this->client->query($builder->getOne('qb_signed_step')));
+    }
+
     public function testExtremeDoubleSteps(): void
     {
         $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_double (reading DOUBLE)');
@@ -92,6 +103,28 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
             self::assertSame([['h' => 'B35C', 'v' => 'B35C273F5C', 'marker' => 42]], $rows);
             self::assertSame($rows, $this->client->rawQuery($builder->getLastQuery()));
         }
+    }
+
+    public function testBig5IdentifiersAcrossReadsWritesAndDuplicateAssignments(): void
+    {
+        $this->client->mysqlClient()->set_charset('big5');
+        $name = "\xA4\x60"; // 亡，尾字节与反引号相同。
+        $first = "\xA4\x41"; // 乙
+        $second = "\xA4\x61"; // 兀
+        $table = 'qb_' . $name;
+        $this->client->rawQuery("CREATE TEMPORARY TABLE `$table` (id INT PRIMARY KEY, `$name` INT,
+            `$first` INT, `$second` INT, INDEX `$name` (`$name`))");
+        $builder = (new QueryBuilder())->big5()->setPrefix('qb_');
+        $row = ['id' => 1, $name => 7, $first => 3, $second => 4];
+        $this->client->query($builder->insert($name, $row));
+        $row[$first] = 8;
+        $this->client->query($builder->onDuplicate([$first, $second => 9])->insert($name, $row));
+        $this->client->query($builder->where($name, 7)->update($name, [$name => QueryBuilder::inc()]));
+        $query = $builder->forceIndex($name)->whereGroup(static fn(QueryBuilder $group) => $group->whereLike($name, '8'))
+            ->where("`$name`.`$name`", 8)->get("$name AS `$name`", null, "`$first` AS a, `$second` AS b");
+        self::assertSame([['a' => 8, 'b' => 9]], $this->client->query($query));
+        self::assertSame([['a' => 8, 'b' => 9]], $this->client->rawQuery($query->getLastQuery()));
+        self::assertSame([[$name => '8']], $this->client->query($builder->sum($name, $name, $name)));
     }
 
     public function testHavingBoundsAndWriteExpressionsIgnoreArrayPointers(): void

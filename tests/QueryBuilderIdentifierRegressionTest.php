@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EasySwoole\Mysqli\Tests;
 
 use EasySwoole\Mysqli\{Expression, QueryBuilder};
-use EasySwoole\Mysqli\QueryBuilder\{SqlList, TableReference};
+use EasySwoole\Mysqli\QueryBuilder\TableReference;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -44,11 +44,41 @@ SQL, $builder->getLastQuery());
         self::assertSame("SELECT '" . addslashes($name) . "'", $builder->getLastQuery());
     }
 
+    public function testBig5QualifiedNamesAndAliasesRetainLiteralBackticks(): void
+    {
+        $name = "\xA4\x60";
+        $quoted = "`$name``x`";
+        $builder = (new QueryBuilder())->big5()->setPrefix('p_');
+        self::assertSame($quoted, $builder->resolveTableTarget("$quoted PARTITION (p0) AS $quoted"));
+        $builder->where("$quoted.$quoted", 1)->get($quoted);
+        self::assertStringContainsString("FROM `p_$name``x`", $builder->getLastPrepareQuery());
+        self::assertStringContainsString("$quoted.$quoted = ?", $builder->getLastPrepareQuery());
+
+        $inner = (new QueryBuilder())->raw('SELECT 1 AS id');
+        $builder->fromSub($inner, $name)->count(null, $name);
+        self::assertStringContainsString("COUNT(*) AS `$name`", $builder->getLastPrepareQuery());
+        self::assertStringContainsString("(SELECT 1 AS id) AS `$name`", $builder->getLastPrepareQuery());
+
+        $joined = QueryBuilder::subQuery($name)->raw('SELECT 1 AS id');
+        $builder->join($joined, '1=1')->joinOn($name, 'o.id', "$name.id")->get('orders o');
+        self::assertStringContainsString("(SELECT 1 AS id) `$name`", $builder->getLastPrepareQuery());
+        self::assertStringContainsString("`o`.`id` = `$name`.`id`", $builder->getLastPrepareQuery());
+    }
+
+    public function testBig5DuplicateAssignmentsStillFoldStandaloneAsciiLetters(): void
+    {
+        $name = "\xA4\x41";
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Duplicate update assignment');
+        (new QueryBuilder())->big5()->onDuplicate(["A$name", "a$name"])->insert('orders', ["A$name" => 1]);
+    }
+
     public function testDebugSqlAndListSplittingShareQuotedBoundaries(): void
     {
         $literal = "'prefix" . chr(92) . "\n" . "suffix,?''x'";
         $list = $literal . ', ?';
-        self::assertSame($literal, SqlList::firstForMode($list, false, false));
+        self::assertSame('SELECT  ' . $literal . ' FROM `orders`',
+            (new QueryBuilder())->fields($list)->getColumn('orders')->getLastPrepareQuery());
         $builder = (new QueryBuilder())->raw('SELECT ' . $list, [42]);
         self::assertSame('SELECT ' . $literal . ', 42', $builder->getLastQuery());
         self::assertSame('SELECT ' . $list, $builder->getLastPrepareQuery());
@@ -161,7 +191,8 @@ SQL, $builder->getLastQuery());
     #[DataProvider('sqlLists')]
     public function testFirstSqlListItemIgnoresNestedAndQuotedCommas(string $list, string $expected): void
     {
-        self::assertSame($expected, SqlList::firstForMode($list, false, false));
+        self::assertSame('SELECT  ' . $expected . ' FROM `orders`',
+            (new QueryBuilder())->fields($list)->getColumn('orders')->getLastPrepareQuery());
     }
 
     public static function sqlLists(): array
