@@ -464,6 +464,41 @@ final class ProtocolTest extends TestCase
         $client->close();
     }
 
+    public function testBundledCompressedRowsRespectTheStreamDeadline(): void
+    {
+        [$client, $completed, $config] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer, true);
+            self::receiveCompressed($peer);
+            // 将两行和 EOF 放入同一帧，读第二行时不会再访问 Socket。
+            $response = self::classicPacket("\x01", 1)
+                . self::classicPacket(self::column('id', 3), 2)
+                . self::classicPacket(self::eof(), 3)
+                . self::classicPacket("\x011", 4)
+                . self::classicPacket("\x012", 5)
+                . self::classicPacket(self::eof(), 6);
+            self::sendCompressed($peer, $response, 1);
+            self::assertSame('', $peer->recvAll(1, 2.0));
+            $peer->close();
+        });
+        $config->setCompress(true);
+        $client->connect();
+        $stream = $client->rawIterate('SELECT 1 AS id UNION ALL SELECT 2', 0.2);
+        $iterator = $stream->getIterator();
+        self::assertSame(['id' => 1], $iterator->current());
+        Coroutine::sleep(0.25);
+        try {
+            $iterator->next();
+            self::fail('Expected the shared deadline to expire before the second row');
+        } catch (TimeoutException) {
+            self::assertSame(1, $stream->getRowsRead());
+        }
+        self::assertFalse($stream->isComplete());
+        self::assertFalse($client->mysqlClient()->isConnected());
+        self::assertNull($client->getLastAffectRows());
+        $this->assertServerCompleted($completed);
+    }
+
     public function testCompressedProtocolNegotiationAndBundledResponse(): void
     {
         $listener = new Socket(AF_INET, SOCK_STREAM, IPPROTO_IP);

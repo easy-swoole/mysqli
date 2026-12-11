@@ -16,19 +16,22 @@ final class ExpressionFactory
     /** @return array{'[I]': string} */
     public static function inc(mixed $num = 1): array
     {
-        if (!is_numeric($num)||$num<=0) {
-            throw new Exception('Argument supplied to inc must be a positive number');
-        }
-        return array("[I]" => " + " . $num);
+        return ['[I]' => ' + ' . self::stepValue($num, __FUNCTION__)];
     }
 
     /** @return array{'[I]': string} */
     public static function dec(mixed $num = 1): array
     {
-        if (!is_numeric($num)||$num<=0) {
-            throw new Exception('Argument supplied to dec must be a positive number');
+        return ['[I]' => ' - ' . self::stepValue($num, __FUNCTION__)];
+    }
+
+    private static function stepValue(mixed $num, string $method): string
+    {
+        if (!is_numeric($num) || $num <= 0) {
+            throw new Exception("Argument supplied to {$method} must be a positive number");
         }
-        return array("[I]" => " - " . $num);
+        // 浮点数用可还原原值的最短表示；十进制字符串保留调用方给定的精度。
+        return is_float($num) ? sprintf('%.*H', -1, $num) : (string) $num;
     }
 
     /** @return array{'[N]': ?string} */

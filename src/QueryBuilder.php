@@ -585,7 +585,7 @@ class QueryBuilder
         $expression = SelectPlanner::aggregateExpression(
             $function, $column, $alias, $this->pending['unionBranches'] !== []
         );
-        $fields = $this->pending['fields'] === null ? [] : $this->getField();
+        $fields = $this->getField() ?? [];
         $fields[] = $expression;
         return $this->get($tableName, null, $fields);
     }
@@ -605,7 +605,7 @@ class QueryBuilder
     /** SELECT LIMIT1查询 */
     public function getOne(mixed $tableName, mixed $columns = null): QueryBuilder
     {
-        return $this->get($tableName, 1, $columns ?? $this->pending['fields']);
+        return $this->get($tableName, 1, $columns);
     }
 
     /** 指定拆分 SQL 表达式列表时是否按 NO_BACKSLASH_ESCAPES 解释引号。 */

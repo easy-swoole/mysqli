@@ -293,7 +293,7 @@ try {
 - 构造器生成的表锁命令使用 `Client::query()` 执行。传给 `iterate()` 时会抛出 `InvalidArgumentException`。
 - 构造器生成的 `START TRANSACTION` 使用文本协议，返回已完成的空结果流，事务在同一连接上保持开启。
 - 命令只返回 OK 时，结果流在返回前已完成，遍历得到零行。此时调用 `close()` 不会关闭会话。
-- 预处理、执行、逐行读取和自动 Statement 清理共用一个总超时。消费者处理每行的时间也计入该预算，处理较慢时相应设置超时或改用分批读取。
+- 预处理、执行、逐行读取和自动 Statement 清理共用一个总超时。消费者处理每行的时间也计入该预算，即使下一行已在解压缓冲区中。处理较慢时相应设置超时或改用分批读取。
 - 完整读到 EOF 后保留连接，并自动释放该方法创建的 Statement；提前退出循环、消费者抛异常、显式关闭或丢弃未读流会关闭连接，避免残留协议数据。
 - 读取行时收到完整的 MySQL 查询错误，流会关闭并抛出原错误。会话仍有效时可以继续查询。
 - 流结束前连接保持独占，不能在同一 Client 上发起查询、创建预处理语句、事务或关闭连接。需要并行操作时使用其他 Client；其他协程正在读取时，调用流的 `close()` 会抛并发异常，等本次读取结束后再关闭。
@@ -824,6 +824,7 @@ $builder->where('u.id', 1)->update('users u', [
 - UPDATE 字段支持 `字段`、`别名.字段`、`数据库.表.字段` 及正确引用的各段，已加反引号的字段不会被再次引用。名称本身包含点时用单个引用名，例如 `` `odd.name` ``。
 - 使用普通查询构造器构建 UPDATE 或 DELETE。在 `QueryBuilder::subQuery()` 创建的构造器上调用 `update()` 或 `delete()` 会抛出 `LogicException`。
 - `inc()`、`dec()` 和省略参数或传入 `null` 的 `not()` 引用当前字段。为 `not()` 指定其他字段时传入字符串。`func($sql, $bindParams)` 的绑定值使用数组，省略参数或传入 `null` 表示没有绑定值。
+- `inc()`、`dec()` 的浮点步长保留传入的双精度值。需要指定精确的十进制步长时可传字符串，例如 `inc('0.000001')`。
 - `fields()` 可限制赋值列。UPDATE 至少需要一个可写字段，过滤后无列会抛出 `InvalidArgumentException`。
 
 ### `fromSub($subquery, $alias)` / `getFromSub($subquery, $alias, $numRows = null, $columns = null)`
@@ -979,7 +980,7 @@ $builder->whereIn('userId', $sub)->get('orders');
 $builder->whereNotIn('status', ['cancelled', 'closed'])->get('orders');
 ```
 
-- 参数和子查询要求与 `whereIn()` 相同；子查询只选一列、不带结果别名，并在外层构建前保持不变。
+- 子查询只选一列，不带结果别名。与 `whereIn()` 一样，调用 `whereNotIn()` 时即保存已构建子查询的 SQL 和绑定参数，之后可继续复用子查询构造器。
 - 空数组生成 `1 = 1`。用于 UPDATE、DELETE 时，它本身不会缩小操作范围；尤其注意与 OR 的组合。
 - 列表或子查询结果包含 NULL 时，遵循 SQL 的 NULL 比较规则，可能导致原本预期保留的行也不返回；需要排除集合中的 NULL，或明确设计 NULL 条件。
 - 旧的 `where(..., 'NOT IN')` 不增加空数组保护。

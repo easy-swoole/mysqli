@@ -242,6 +242,8 @@ final class PacketStream
             $this->decompressedBuffer .= $payload;
         }
 
+        // 同一压缩帧可能包含多行，消费缓冲区中的下一行也受原截止时间约束。
+        $deadline->remaining();
         $data = substr($this->decompressedBuffer, $this->decompressedOffset, $length);
         $this->decompressedOffset += $length;
         if ($this->decompressedOffset === strlen($this->decompressedBuffer)) {

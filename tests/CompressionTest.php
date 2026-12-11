@@ -6,7 +6,9 @@ namespace EasySwoole\Mysqli\Tests;
 
 use EasySwoole\Mysqli\Client;
 use EasySwoole\Mysqli\Config;
+use EasySwoole\Mysqli\Exception\TimeoutException;
 use PHPUnit\Framework\TestCase;
+use Swoole\Coroutine;
 
 final class CompressionTest extends TestCase
 {
@@ -44,6 +46,27 @@ final class CompressionTest extends TestCase
         self::assertSame(strlen($value), $result[0]['length']);
         self::assertSame(hash('sha256', $value), $result[0]['digest']);
         $statement->close();
+    }
+
+    public function testCompressedStatementStreamIncludesConsumerTime(): void
+    {
+        self::assertTrue($this->client->mysqlClient()->isCompressionEnabled());
+        $statement = $this->client->prepare('SELECT 1 AS id UNION ALL SELECT 2');
+        $stream = $statement->iterate([], 1.0);
+        try {
+            foreach ($stream as $row) {
+                self::assertSame(['id' => 1], $row);
+                Coroutine::sleep(1.05);
+            }
+            self::fail('Expected a timeout after consuming the first row');
+        } catch (TimeoutException) {
+            self::assertSame(1, $stream->getRowsRead());
+            self::assertFalse($stream->isComplete());
+            self::assertFalse($this->client->mysqlClient()->isConnected());
+        } finally {
+            $stream->close();
+            $statement->close();
+        }
     }
 
     public function testCompressedLargeInsertReadAndUpdateAcrossPacketBoundary(): void

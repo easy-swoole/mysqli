@@ -34,6 +34,24 @@ final class QueryBuilderExpressionTest extends TestCase
         self::assertSame(['before'], $referenced->getParameters());
     }
 
+    public function testIncrementAndDecrementPreserveTheNumericStep(): void
+    {
+        $precision = ini_set('precision', '6');
+        try {
+            foreach ([
+                [123456789012.125, '123456789012.125'],
+                [0.1, '0.1'],
+                [12, '12'],
+                ['0.10000000000000000001', '0.10000000000000000001'],
+            ] as [$step, $literal]) {
+                self::assertSame(['[I]' => ' + ' . $literal], QueryBuilder::inc($step));
+                self::assertSame(['[I]' => ' - ' . $literal], QueryBuilder::dec($step));
+            }
+        } finally {
+            ini_set('precision', $precision);
+        }
+    }
+
     public function testSelectRawStartsSelectionAndAppendsWithoutDefaultStar(): void
     {
         $builder = (new QueryBuilder())->selectRaw("CONCAT('?', ?, ?) AS label", ['first', 'second'])

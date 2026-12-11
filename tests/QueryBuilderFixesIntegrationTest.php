@@ -33,6 +33,18 @@ final class QueryBuilderFixesIntegrationTest extends TestCase
 
     protected function tearDown(): void { $this->client?->close(); }
 
+    public function testFloatStepsPreserveDecimalBalances(): void
+    {
+        $this->client->rawQuery('CREATE TEMPORARY TABLE qb_fix_balance (amount DECIMAL(25,3) NOT NULL)');
+        $this->client->rawQuery('INSERT INTO qb_fix_balance VALUES (10000000000000000)');
+        $builder = new QueryBuilder();
+        $step = 123456789012.125;
+        $this->client->query($builder->update('qb_fix_balance', ['amount' => QueryBuilder::inc($step)]));
+        self::assertSame([['amount' => '10000123456789012.125']], $this->client->query($builder->getOne('qb_fix_balance')));
+        $this->client->query($builder->update('qb_fix_balance', ['amount' => QueryBuilder::dec($step)]));
+        self::assertSame([['amount' => '10000000000000000.000']], $this->client->query($builder->getOne('qb_fix_balance')));
+    }
+
     public function testHavingBoundsAndWriteExpressionsIgnoreArrayPointers(): void
     {
         $increment = QueryBuilder::inc(5);
