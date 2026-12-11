@@ -537,6 +537,22 @@ MySQL 连接使用 `charset=big5` 且 SQL 或绑定字符串采用 Big5 字节�
 
 此设置默认关闭，跨 `reset()` 和后续查询保留，调用 `big5(false)` 可关闭。可与 `ansiQuotes()`、`noBackslashEscapes()` 组合使用。
 
+### `quoteIdentifier($name)`、`columnReference($name)` 与 `aggregateExpression($function, $column, $alias = 'aggregate')`
+
+三个方法使用调用时构造器的字符集模式，可在构建查询前调用。
+
+```php
+$table = "\xA5\x60"; // Big5 的“匝”
+$builder = (new QueryBuilder())->big5();
+$tableSql = $builder->quoteIdentifier($table);
+$cursor = $builder->columnReference($table . '.id');
+$sum = $builder->aggregateExpression('SUM', $table . '.amount', 'total');
+```
+
+- `quoteIdentifier()` 接受单个原名，名称中的点也作为名称的一部分引用。引用带表名的列时使用 `columnReference()`。
+- `columnReference()` 接受原始或已用反引号引用的限定列名。`sql` 可用于排序或条件，`field` 是解开引用后末段的原始字节。查询按原列名返回时可用 `$row[$cursor['field']]` 读取；若投影指定别名，则用该别名读取。
+- `aggregateExpression()` 返回 `Expression`，可将多个聚合一起交给 `fields()`。传入 `Expression` 列时沿用其绑定参数。
+
 ### `selectRaw(string $sql, array $parameters = [])`
 
 ```php

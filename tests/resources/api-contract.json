@@ -2226,6 +2226,54 @@
                         "EasySwoole\\Mysqli\\QueryBuilder"
                     ]
                 },
+                "aggregateExpression": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "returnByReference": false,
+                    "parameters": [
+                        {
+                            "name": "function",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "hasDefault": false,
+                            "default": null,
+                            "type": [
+                                "string"
+                            ]
+                        },
+                        {
+                            "name": "column",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "hasDefault": false,
+                            "default": null,
+                            "type": [
+                                "EasySwoole\\Mysqli\\Expression",
+                                "string"
+                            ]
+                        },
+                        {
+                            "name": "alias",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "hasDefault": true,
+                            "default": {
+                                "type": "string",
+                                "value": "aggregate"
+                            },
+                            "type": [
+                                "string"
+                            ]
+                        }
+                    ],
+                    "returnType": [
+                        "EasySwoole\\Mysqli\\Expression"
+                    ]
+                },
                 "ansiQuotes": {
                     "visibility": "public",
                     "static": false,
@@ -2322,6 +2370,28 @@
                     ],
                     "returnType": [
                         "EasySwoole\\Mysqli\\QueryBuilder"
+                    ]
+                },
+                "columnReference": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "returnByReference": false,
+                    "parameters": [
+                        {
+                            "name": "name",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "hasDefault": false,
+                            "default": null,
+                            "type": [
+                                "string"
+                            ]
+                        }
+                    ],
+                    "returnType": [
+                        "array"
                     ]
                 },
                 "commit": {
@@ -4403,6 +4473,28 @@
                     ],
                     "returnType": [
                         "EasySwoole\\Mysqli\\QueryBuilder"
+                    ]
+                },
+                "quoteIdentifier": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "returnByReference": false,
+                    "parameters": [
+                        {
+                            "name": "name",
+                            "byReference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "hasDefault": false,
+                            "default": null,
+                            "type": [
+                                "string"
+                            ]
+                        }
+                    ],
+                    "returnType": [
+                        "string"
                     ]
                 },
                 "raw": {

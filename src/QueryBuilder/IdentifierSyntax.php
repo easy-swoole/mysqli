@@ -66,8 +66,8 @@ enum IdentifierSyntax
         return '`' . $this->backticks($name) . '`';
     }
 
-    /** 逐段引用字段名，接受已正确使用反引号引用的各段。 */
-    public function column(string $name): string
+    /** 逐段引用字段名，同时保留末段解开反引号后的原始字节。 */
+    public function column(string $name, ?string &$field = null): string
     {
         $scan = $this->scan($name);
         $parts = [];
@@ -98,6 +98,7 @@ enum IdentifierSyntax
             }
         }
         if ($parts === []) { throw new \InvalidArgumentException('Column reference must not be empty'); }
+        $field = $part;
         return implode('.', $parts);
     }
 }

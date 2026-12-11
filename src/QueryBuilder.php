@@ -537,6 +537,22 @@ class QueryBuilder
         return TableReference::parse($tableName, $this->prefix, $this->identifiers())['target'];
     }
 
+    /** 按当前字符集引用单个字面名称，名称中的点保持原义。 */
+    public function quoteIdentifier(string $name): string
+    {
+        return $this->identifiers()->identifier($name);
+    }
+
+    /**
+     * 解析限定列名，返回 SQL 引用和末段原名。
+     * @return array{sql: string, field: string}
+     */
+    public function columnReference(string $name): array
+    {
+        $sql = $this->identifiers()->column($name, $field);
+        return ['sql' => $sql, 'field' => $field];
+    }
+
     /** 设置本次查询是否添加 SQL_CALC_FOUND_ROWS。 */
     public function withTotalCount(bool $enabled = true): QueryBuilder
     {
@@ -578,6 +594,12 @@ class QueryBuilder
     final public function compilePage(?string $table, int $offset, int $perPage, string $alias): array
     {
         return $this->compileSelect($table, [$offset, $perPage], countAlias: $alias);
+    }
+
+    /** 按当前字符集生成可加入投影的聚合表达式。 */
+    public function aggregateExpression(string $function, string|Expression $column, string $alias = 'aggregate'): Expression
+    {
+        return SelectPlanner::aggregateExpression($function, $column, $alias, false, $this->identifiers());
     }
 
     /** 构建聚合 SELECT；UNION 整体聚合应先使用 fromSub()。 */

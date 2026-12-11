@@ -30,6 +30,41 @@ SQL, $builder->getLastQuery());
         self::assertSame([42, "O'Reilly\\"], $builder->getLastBindParams());
     }
 
+    public function testColumnReferencePreservesTheLastLiteralComponent(): void
+    {
+        $builder = new QueryBuilder();
+        self::assertSame('`t.id`', $builder->quoteIdentifier('t.id'));
+        foreach ([
+            ['id', '`id`', 'id'],
+            ['db.t.id', '`db`.`t`.`id`', 'id'],
+            ['`db`.`t`.`a.b`', '`db`.`t`.`a.b`', 'a.b'],
+            ['`t`.`a``b`', '`t`.`a``b`', 'a`b'],
+            ['`t`.`a``b```', '`t`.`a``b```', 'a`b`'],
+        ] as [$input, $sql, $field]) {
+            self::assertSame(['sql' => $sql, 'field' => $field], $builder->columnReference($input));
+        }
+    }
+
+    public function testIdentifierHelpersUseTheCurrentModeWithoutPublishingAQuery(): void
+    {
+        $name = "\xA5\x60"; // Big5 的“匝”。
+        $builder = (new QueryBuilder())->big5()->where('active', true);
+        self::assertSame("`$name`", $builder->quoteIdentifier($name));
+        self::assertSame(['sql' => "`$name`.`id`", 'field' => 'id'], $builder->columnReference("$name.id"));
+        self::assertSame(['sql' => "`t`.`$name`", 'field' => $name], $builder->columnReference("t.$name"));
+        $quoted = "`t`.`$name``x`";
+        self::assertSame(['sql' => $quoted, 'field' => "$name`x"], $builder->columnReference($quoted));
+
+        $sum = $builder->aggregateExpression('SUM', "$name.$name", $name);
+        self::assertSame("SUM(`$name`.`$name`) AS `$name`", $sum->getSql());
+        $adjusted = $builder->aggregateExpression('AVG', new Expression('amount + ?', [2]));
+        self::assertTrue($builder->hasWhere());
+        self::assertNull($builder->getLastCompiledQuery());
+        $builder->fields([$sum, $adjusted])->get($name);
+        self::assertSame([2, true], $builder->getLastBindParams());
+        self::assertSame("`$name``", $builder->big5(false)->quoteIdentifier($name));
+    }
+
     public function testBig5ModeSurvivesResetAndIsCapturedByCompiledQuery(): void
     {
         $name = "\xB3\x5C";
