@@ -33,12 +33,12 @@ final class ApiContractTest extends TestCase
                 foreach ($signature['parameters'] as $index => $parameter) {
                     $actualParameter = $found['parameters'][$index];
                     $parameterLabel = $label . ' $' . $parameter['name'];
-                    self::assertTrue(ApiContractSnapshot::keepsExistingType($parameter['type'], $actualParameter['type']),
+                    self::assertTrue(ApiContractSnapshot::keepsExistingType($parameter['type'], $actualParameter['type'], $class),
                         $parameterLabel . ': existing type was removed or narrowed');
                     unset($parameter['type'], $actualParameter['type']);
                     self::assertSame($parameter, $actualParameter, $parameterLabel . ': name/order/default/reference shape');
                 }
-                self::assertTrue(ApiContractSnapshot::keepsExistingType($signature['returnType'], $found['returnType']),
+                self::assertTrue(ApiContractSnapshot::keepsExistingType($signature['returnType'], $found['returnType'], $class),
                     $label . ': existing return type was removed or narrowed');
             }
         }
@@ -52,6 +52,15 @@ final class ApiContractTest extends TestCase
         $methods = $classes[CompiledQuery::class]['methods'];
         self::assertArrayHasKey('toDebugSql', $methods);
         self::assertArrayNotHasKey('fromBuffer', $methods);
+    }
+
+    public function testSelfMatchesOnlyTheDeclaringClassAcrossReflectionFormats(): void
+    {
+        self::assertTrue(ApiContractSnapshot::keepsExistingType(['self'], [self::class], self::class));
+        self::assertTrue(ApiContractSnapshot::keepsExistingType(['null', self::class], ['self', 'null'], self::class));
+        self::assertFalse(ApiContractSnapshot::keepsExistingType(['self'], [TestCase::class], self::class));
+        self::assertFalse(ApiContractSnapshot::keepsExistingType(['self'], ['static'], self::class));
+        self::assertFalse(ApiContractSnapshot::keepsExistingType(['self', 'null'], [self::class], self::class));
     }
 
     public function testTypePolicyAllowsAuthorizedDeclarationsButRejectsExistingTypeNarrowing(): void

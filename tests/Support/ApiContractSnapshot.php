@@ -86,11 +86,17 @@ final class ApiContractSnapshot
     }
 
     /** 只允许在原先未声明类型的位置补充声明；已有参数的取值范围不能缩小。 */
-    public static function keepsExistingType(?array $before, ?array $after): bool
+    public static function keepsExistingType(?array $before, ?array $after, ?string $declaringClass = null): bool
     {
         if ($before === null) { return true; }
         if ($after === null) { return false; }
         if (in_array('mixed', $after, true)) { return true; }
+        // 不同 PHP 环境可能将 self 反射为声明类全名。比较时统一两侧，保留 static 的语义。
+        if ($declaringClass !== null) {
+            $resolve = static fn(string $type): string => $type === 'self' ? $declaringClass : $type;
+            $before = array_map($resolve, $before);
+            $after = array_map($resolve, $after);
+        }
         return array_diff($before, $after) === [];
     }
 }
