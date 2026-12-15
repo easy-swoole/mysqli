@@ -13,6 +13,7 @@ use EasySwoole\Mysqli\Protocol\{Connection, PacketStream};
 use EasySwoole\Mysqli\Exception\{Exception, ProtocolException, TimeoutException};
 use EasySwoole\Mysqli\Tests\Support\FakeMysqlServer;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Swoole\Coroutine\Channel;
@@ -496,6 +497,39 @@ final class ProtocolTest extends TestCase
         self::assertFalse($stream->isComplete());
         self::assertFalse($client->mysqlClient()->isConnected());
         self::assertNull($client->getLastAffectRows());
+        $this->assertServerCompleted($completed);
+    }
+
+    public function testCompressedResponseSurvivesFlushAndSequenceWrap(): void
+    {
+        [$client, $completed, $config] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer, true);
+            self::receiveCompressed($peer);
+            self::sendCompressed($peer, self::classicPacket("\x01", 1)
+                . self::classicPacket(self::column('id', 3), 2), 1);
+
+            // 服务端 flush 后内层包号与下一帧同步，从 2 而非 3 继续。
+            $response = self::classicPacket(self::eof(), 2);
+            for ($id = 1; $id <= 300; $id++) {
+                $value = (string) $id;
+                $response .= self::classicPacket(chr(strlen($value)) . $value, ($id + 2) & 0xff);
+            }
+            $response .= self::classicPacket(self::eof(), 303 & 0xff);
+            // 刻意切开内层包头和包体，并让外层帧序号回绕。
+            foreach (str_split($response, 7) as $index => $chunk) {
+                self::sendCompressed($peer, $chunk, ($index + 2) & 0xff);
+            }
+            $peer->close();
+        });
+        $config->setCompress(true);
+        $client->connect();
+        try {
+            $rows = $client->rawQuery('SELECT id FROM items ORDER BY id', 2.0);
+            self::assertSame(range(1, 300), array_column($rows, 'id'));
+        } finally {
+            $client->close();
+        }
         $this->assertServerCompleted($completed);
     }
 
@@ -1419,22 +1453,31 @@ final class ProtocolTest extends TestCase
         }
     }
 
-    public function testPacketSequenceErrorPreservesExpectedNumberAfterClosingStream(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testPacketSequenceErrorPreservesExpectedNumberAfterClosingStream(bool $compress): void
     {
-        [$client, $completed] = $this->fakeServer(static function (Socket $listener): void {
+        [$client, $completed, $config] = $this->fakeServer(static function (Socket $listener) use ($compress): void {
             $peer = $listener->accept(1.0);
-            self::acceptSession($peer);
-            self::receivePacket($peer);
-            self::sendPacket($peer, self::ok(), 9); // 响应必须从序号 1 开始。
+            self::acceptSession($peer, $compress);
+            if ($compress) {
+                self::receiveCompressed($peer);
+                self::sendCompressed($peer, self::classicPacket(self::ok(), 1), 9);
+            } else {
+                self::receivePacket($peer);
+                self::sendPacket($peer, self::ok(), 9);
+            }
             $peer->close();
         });
+        $config->setCompress($compress);
         $client->connect();
         try {
             try {
                 $client->rawQuery('SELECT 1');
                 self::fail('Expected packet sequence error');
             } catch (\EasySwoole\Mysqli\Exception\ProtocolException $error) {
-                self::assertStringContainsString('expected 1, got 9', $error->getMessage());
+                $prefix = $compress ? 'MySQL compressed' : 'MySQL';
+                self::assertStringContainsString("$prefix packet sequence mismatch: expected 1, got 9", $error->getMessage());
                 self::assertFalse($client->mysqlClient()->isConnected());
             }
         } finally {

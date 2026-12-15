@@ -134,11 +134,6 @@ final class PacketStream
             $this->writeProtocolBytes($header . $chunk, $deadline, $operation);
             unset($chunk);
         }
-        if ($this->compressionEnabled) {
-            // 普通协议包连同四字节包头超过压缩帧的 24 位长度上限时，
-            // MySQL 压缩传输层会额外占用一个序号。
-            $this->sequence = $this->compressedSequence;
-        }
     }
 
     /**
@@ -150,20 +145,23 @@ final class PacketStream
         do {
             $header = $this->receiveProtocolExactly(4, $deadline, $operation);
             $length = ord($header[0]) | (ord($header[1]) << 8) | (ord($header[2]) << 16);
-            $receivedSequence = ord($header[3]);
-            $expectedSequence = $this->sequence & 0xff;
-            if ($receivedSequence !== $expectedSequence) {
-                // 服务端在两条命令之间发送的空闲超时错误使用序号 0。
-                if ($receivedSequence === 0 && $payload === '' && $length >= 9 && $length <= self::MAX_IDLE_ERROR_PAYLOAD) {
-                    $error = $this->receiveProtocolExactly($length, $deadline, $operation);
-                    if (self::isIdleTimeoutError($error)) {
-                        return $error;
+            // MySQL 在 net_flush() 时会把内层包号同步到压缩帧号，压缩传输只校验外层帧序号。
+            if (!$this->compressionEnabled) {
+                $receivedSequence = ord($header[3]);
+                $expectedSequence = $this->sequence & 0xff;
+                if ($receivedSequence !== $expectedSequence) {
+                    // 服务端在两条命令之间发送的空闲超时错误使用序号 0。
+                    if ($receivedSequence === 0 && $payload === '' && $length >= 9 && $length <= self::MAX_IDLE_ERROR_PAYLOAD) {
+                        $error = $this->receiveExactly($length, $deadline, $operation);
+                        if (self::isIdleTimeoutError($error)) {
+                            return $error;
+                        }
                     }
+                    $this->close();
+                    throw new ProtocolException(sprintf('MySQL packet sequence mismatch: expected %d, got %d', $expectedSequence, $receivedSequence));
                 }
-                $this->close();
-                throw new ProtocolException(sprintf('MySQL packet sequence mismatch: expected %d, got %d', $expectedSequence, $receivedSequence));
+                $this->sequence = ($this->sequence + 1) & 0xff;
             }
-            $this->sequence = ($this->sequence + 1) & 0xff;
             $payload .= $this->receiveProtocolExactly($length, $deadline, $operation);
         } while ($length === self::MAX_PACKET_PAYLOAD);
         return $payload;
