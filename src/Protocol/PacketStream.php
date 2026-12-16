@@ -16,6 +16,7 @@ final class PacketStream
     public const ER_CLIENT_INTERACTION_TIMEOUT = 4031;
 
     private const MAX_PACKET_PAYLOAD = 0xffffff;
+    private const MIN_COMPRESS_LENGTH = 50;
     private const MAX_IDLE_ERROR_PAYLOAD = 1024;
 
     private ?Socket $socket = null;
@@ -181,10 +182,12 @@ final class PacketStream
         $total = strlen($data);
         while ($offset < $total) {
             $chunk = substr($data, $offset, min(self::MAX_PACKET_PAYLOAD, $total - $offset));
-            $compressed = gzcompress($chunk);
-            if ($compressed !== false && strlen($compressed) < strlen($chunk)) {
+            $chunkLength = strlen($chunk);
+            // 小包仍使用压缩帧头，原始长度为 0 表示载荷直接传输。
+            $compressed = $chunkLength >= self::MIN_COMPRESS_LENGTH ? gzcompress($chunk) : false;
+            if ($compressed !== false && strlen($compressed) < $chunkLength) {
                 $payload = $compressed;
-                $uncompressedLength = strlen($chunk);
+                $uncompressedLength = $chunkLength;
             } else {
                 unset($compressed);
                 $payload = $chunk;
@@ -195,7 +198,7 @@ final class PacketStream
                 . substr(pack('V', $uncompressedLength), 0, 3);
             $this->sendExactly($header, $deadline, $operation);
             $this->sendExactly($payload, $deadline, $operation);
-            $offset += strlen($chunk);
+            $offset += $chunkLength;
         }
     }
 

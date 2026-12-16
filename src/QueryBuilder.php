@@ -879,6 +879,7 @@ class QueryBuilder
         if (!is_string($sql)) {
             throw new \TypeError('Raw SQL must be a string');
         }
+        // 按值复制以解除数组元素的引用，避免外部赋值改变已发布的参数快照。
         $parameters = array_map(static fn($value) => $value, array_values($param));
         return $this->completeBuild($sql, $parameters, null);
     }
@@ -1041,7 +1042,7 @@ class QueryBuilder
         ?string $countAlias = null,
         bool $includeData = true,
     ): array {
-        return (new QueryCompiler())->selectFromState(
+        return QueryCompiler::selectFromState(
             $this->pending, $tableName, $this->prefix, $columns, $numRows, $countAlias, $includeData, $this->quoteMode,
         );
     }
@@ -1059,7 +1060,7 @@ class QueryBuilder
             $operation = $statement === 'INSERT' || $statement === 'REPLACE' ? 'INSERT or REPLACE' : $statement;
             throw new \LogicException('A subquery builder cannot build ' . $operation);
         }
-        return $this->publishBuild((new QueryCompiler())->writeFromState(
+        return $this->publishBuild(QueryCompiler::writeFromState(
             $this->pending, $statement, $tableName, $this->prefix, $numRows, $tableData, $fields, $batch, $this->quoteMode,
         ));
     }

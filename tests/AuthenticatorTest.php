@@ -41,6 +41,22 @@ final class AuthenticatorTest extends TestCase
         $authenticator->authenticateWithOptions("\x0a8.4.0\0", Deadline::after(1.0), null, null);
     }
 
+    public function testTruncatedHandshakeFieldsFailBeforeSendingCredentials(): void
+    {
+        $packet = self::handshake('caching_sha2_password');
+        $second = strpos($packet, 'abcdefghijkl');
+        foreach ([strpos($packet, '12345678') + 7, $second - 1, $second + 11] as $length) {
+            try {
+                $this->authenticator(new Config())->authenticateWithOptions(
+                    substr($packet, 0, $length), Deadline::after(1.0), null, null
+                );
+                self::fail('Expected a truncated handshake');
+            } catch (ProtocolException $error) {
+                self::assertStringContainsString('truncated', $error->getMessage());
+            }
+        }
+    }
+
     public function testRequiredTlsCannotFallBackBeforeSendingCredentials(): void
     {
         $config = new Config(['tlsMode' => TlsMode::Required, 'password' => 'secret']);

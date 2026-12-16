@@ -35,7 +35,7 @@ final class SqlScanner
             if ($character === "'" || $character === '"' || $character === '`') {
                 $stringQuote = $character === "'" || ($character === '"' && !$ansiQuotes);
                 $offset = self::quoteEnd($sql, $offset, $character, $stringQuote && !$noBackslashEscapes);
-            } elseif (str_contains($tokens, $character)) {
+            } else {
                 yield $offset => $character;
             }
         }

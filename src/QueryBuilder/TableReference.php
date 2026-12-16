@@ -91,9 +91,4 @@ final class TableReference
         }
         return $indexes;
     }
-
-    public static function indexHints(array $hints): string
-    {
-        return self::renderIndexHints($hints, IdentifierSyntax::Standard);
-    }
 }

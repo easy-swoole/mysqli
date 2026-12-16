@@ -65,6 +65,18 @@ final class QueryBuilderConditionsTest extends TestCase
         self::assertSame(['admin', 'paid', 'cn', 2, 50], $builder->getLastBindParams());
     }
 
+    public function testInListsPreserveBindingOrderAcrossJoinWhereAndHaving(): void
+    {
+        $builder = (new QueryBuilder())->join('users u', 'u.id=o.userId')
+            ->joinWhere('users u', 'u.region', [4 => 'cn', 2 => 'jp'], 'IN')
+            ->whereNotIn('o.status', ['cancelled'])->whereIn('o.type', [7, null, 3])
+            ->groupBy('o.userId')->having('COUNT(*)', [5, 9], 'IN')
+            ->get('orders o', null, 'o.userId');
+        self::assertSame('SELECT o.userId FROM orders o JOIN users u on (u.id=o.userId) AND u.region IN (?, ?) '
+            . 'WHERE `o`.`status` NOT IN (?) AND `o`.`type` IN (?, ?, ?) GROUP BY o.userId HAVING COUNT(*) IN (?, ?)', $this->sql($builder));
+        self::assertSame(['cn', 'jp', 'cancelled', 7, null, 3, 5, 9], $builder->getLastBindParams());
+    }
+
     public function testHavingGroupsNestAndKeepBindingOrder(): void
     {
         $builder = (new QueryBuilder())->where('tenantId', 7)->groupBy('tenantId')

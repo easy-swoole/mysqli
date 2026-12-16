@@ -95,20 +95,17 @@ final class ConditionCompiler
         switch ($operatorType) {
             case 'not in':
             case 'in':
-                $comparison = ' ' . $operator . ' (';
                 if (is_object($value)) {
-                    $comparison .= $this->pair('', $value);
+                    $comparison = $this->pair('', $value);
                 } else {
                     if ($conditionField !== null && !is_array($value)) {
                         $type = gettype($value);
                         throw new Exception("Value for {$conditionField} in table {$this->buffer->tableName} must be an array or expression, {$type} given");
                     }
-                    foreach ($value as $item) {
-                        $comparison .= ' ?,';
-                        $this->buffer->bind($item);
-                    }
+                    $comparison = rtrim(str_repeat(' ?,', count($value)), ',');
+                    $this->buffer->bindAll($value);
                 }
-                $this->buffer->sql .= rtrim($comparison, ',') . ' ) ';
+                $this->buffer->sql .= ' ' . $operator . ' (' . $comparison . ' ) ';
                 break;
             case 'not between':
             case 'between':

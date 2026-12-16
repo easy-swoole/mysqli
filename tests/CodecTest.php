@@ -102,7 +102,7 @@ final class CodecTest extends TestCase
             self::assertSame(strlen($packet), $offset);
         }
         foreach (['', 'hello', str_repeat('a', 300)] as $value) {
-            $packet = Codec::encodeLenencString($value);
+            $packet = Codec::encodeLenencInt(strlen($value)) . $value;
             $offset = 0;
             self::assertSame($value, Codec::lenencString($packet, $offset));
             self::assertSame(strlen($packet), $offset);

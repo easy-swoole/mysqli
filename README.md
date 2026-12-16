@@ -168,13 +168,17 @@ $config->getTlsVersions(); // 始终返回字符串数组，例如 ['TLSv1.2', '
 
 `compress` 默认为 `false`。启用后，客户端通过 `CLIENT_COMPRESS` 协商压缩；如果服务端支持，则在认证成功后启用 zlib 压缩。如果服务端不支持，连接仍以未压缩方式继续使用。可以通过 `$client->mysqlClient()->isCompressionEnabled()` 查看实际协商结果。
 
-`Client::query(QueryBuilder $builder, ?float $timeout = null): bool|array` 对构造器生成的 `START TRANSACTION` 和表锁命令使用文本协议，其余查询使用服务端预处理。`rawQuery(string $query, ?float $timeout = null): bool|array` 使用文本协议。两者支持 `timeout: 0.5` 这样的命名参数。
+启用压缩后，发送端按帧判断是否压缩。小于 50 字节的载荷（含普通协议包头）和压缩后未变小的载荷使用压缩帧直接传输。接收端校验外层帧序号，按内层包长重组数据。
 
-本地 PHP 异常（例如 `TypeError`）直接传播，不统一包装为 mysqli 异常；数据库和协议错误保留各自的异常类型。`query()` 在 `finally` 中关闭自建的 Statement。执行和关闭均失败时保留执行异常，只有关闭失败时抛出关闭异常。成功回调在清理完成后触发。
+`Client::query(QueryBuilder $builder, ?float $timeout = null): bool|array` 对构造器生成的 `START TRANSACTION`、`COMMIT`、`ROLLBACK` 和表锁命令使用文本协议，其余查询使用服务端预处理。`rawQuery(string $query, ?float $timeout = null): bool|array` 使用文本协议。两者支持 `timeout: 0.5` 这样的命名参数。
+
+本地 PHP 异常（例如 `TypeError`）直接传播，数据库和协议错误保留各自的异常类型。`query()` 会在执行结束后关闭自建的 Statement。执行和关闭均失败时保留执行异常，只有关闭失败时抛出关闭异常。成功回调在清理完成后触发。
 
 `Client::query()` 和流式查询在执行、读取结果及自建 Statement 清理成功后发布插入 ID 和影响行数，再触发 `onQuery()`。这些步骤失败时，`getLastInsertId()` 和 `getLastAffectRows()` 保持 `null`。业务 `onQuery()` 回调抛出的异常原样传播，已成功发布的查询元数据保留。手工 `prepare()` 得到的 Statement 继续在每次执行成功后更新元数据，由调用方管理其关闭。
 
 `mysqlClient()` 仅返回协议层 `Connection` 或 `null`。
+
+`Client::ping()` 返回连接探活结果。没有可用连接、数据库通信失败或探活命令超时时返回 `false`。探活期间收到 Swoole 的 `CanceledException` 或协程执行时限 `TimeoutException` 时，会话失效，原异常继续向调用方传播。
 
 命令发送前耗尽预算时，客户端抛出超时异常并保留会话。开始发送后发生超时会关闭连接，避免复用存在未读 MySQL 数据包的协议流。
 
@@ -214,7 +218,7 @@ try {
 
 如果驱动仅观察到 Socket 已关闭、因未读完的结果流被主动关闭，或在语句清理阶段因超时预算耗尽而使会话失效，没有对应的原始异常，`getCauseClass()`、`getCauseCode()` 和 `getCauseMessage()` 均返回 `null`，消息也不附带猜测的根因。显式 `close()` 同时清除标记和保存的诊断上下文，之后 `connect()` 建立的新会话不继承旧原因；已交给调用方的异常对象保持原值。MySQL 错误 1213 表示死锁导致服务端回滚事务，与连接失效不同，不设置此事务丢失标记。业务层应优先保留首次执行异常，避免清理阶段的异常将其覆盖。
 
-`QueryBuilder::startTransaction()`、`commit()` 和 `rollback()` 构建事务命令，再通过同一个 `Client::query()` 执行。开启事务使用文本协议，提交和回滚沿用服务端预处理。例如，先调用 `$builder->startTransaction()`，再调用 `$client->query($builder)`。这些构建方法返回 `void`。
+`QueryBuilder::startTransaction()`、`commit()` 和 `rollback()` 构建事务命令，再通过同一个 `Client::query()` 执行。三种命令均通过文本协议直接发送。例如，先调用 `$builder->startTransaction()`，再调用 `$client->query($builder)`。这些构建方法返回 `void`。
 
 恢复时先调用 `$client->close()`，再连接并开启新的事务，由业务决定是否重试整个事务。如果在提交响应到达前断线，提交结果可能无法确认，不能仅凭此异常自动重放写入。
 
@@ -250,7 +254,7 @@ CHAIN 可开始新事务。通过事务枚举显式指定 `RELEASE` 时，成功
 
 `query()` 和 `iterate()` 通过 `getLastCompiledQuery()` 读取已发布的编译结果，从同一份结果取得 SQL、绑定参数和操作标记。
 
-`prepare()` 向服务端发送预处理命令时会清除旧的 `Connection::errno` 和 `Connection::error`。本次预处理若收到服务端错误，这两个属性记录本次错误。
+`prepare()` 向服务端发送预处理命令时会清除旧的 `Connection::errno` 和 `Connection::error`。本次预处理若收到服务端错误，这两个属性记录本次错误。握手数据截断、认证切换缺少随机数或预处理元数据结束包异常时，客户端抛出 `ProtocolException` 并关闭连接。
 
 `Connection::set_charset(string $charset): bool` 使用连接的默认查询超时。需要单独指定本次超时时，可调用 `$connection->query('SET NAMES utf8mb4', 1.0)`。
 
@@ -291,7 +295,7 @@ try {
 
 - `$builder` 必须已经构建。方法在准备语句前读取 SQL 和参数，返回 `ResultStream` 供逐行读取。将结果转成数组仍会占用完整结果所需内存。
 - 构造器生成的表锁命令使用 `Client::query()` 执行。传给 `iterate()` 时会抛出 `InvalidArgumentException`。
-- 构造器生成的 `START TRANSACTION` 使用文本协议，返回已完成的空结果流，事务在同一连接上保持开启。
+- 构造器生成的 `START TRANSACTION`、`COMMIT` 和 `ROLLBACK` 使用文本协议，成功时返回已完成的空结果流。事务状态以当前连接收到的服务端状态为准。
 - 命令只返回 OK 时，结果流在返回前已完成，遍历得到零行。此时调用 `close()` 不会关闭会话。
 - 预处理、执行、逐行读取和自动 Statement 清理共用一个总超时。消费者处理每行的时间也计入该预算，即使下一行已在解压缓冲区中。处理较慢时相应设置超时或改用分批读取。
 - 完整读到 EOF 后保留连接，并自动释放该方法创建的 Statement；提前退出循环、消费者抛异常、显式关闭或丢弃未读流会关闭连接，避免残留协议数据。
@@ -359,6 +363,8 @@ try {
 本项目以生产应用中常见的普通 SQL、预处理查询和应用层事务为主要使用方式；在这类项目中，存储过程的使用相对较少，因此客户端暂不支持存储过程调用及多结果集。
 
 `rawQuery()`、`query()`、`prepare()`、流式查询及协议连接入口会在发送前拒绝以 `CALL` 开头的语句，抛出 `EasySwoole\Mysqli\Exception\UnsupportedOperationException`。检测从首个非空白字符开始，忽略 `CALL` 的大小写。调用时请直接传入 SQL，省略前导注释。拒绝后原连接仍可继续使用。多结果及分号多语句能力保持关闭。
+
+如果服务端在结果结束包中指示还有后续结果，客户端会抛出 `ProtocolException` 并关闭连接，防止后续命令读到残留数据。流式查询在读到该结束包时报告异常，已交给调用方的行不会撤回。
 
 此限制仅针对本客户端调用存储过程，不修改服务端配置，也不影响其他客户端。`CREATE PROCEDURE`、`DROP PROCEDURE` 等管理语句及普通 SELECT 中的存储函数不在 CALL 限制范围内。
 
@@ -931,7 +937,7 @@ $builder->where('unused', 7)->raw('SELECT ? AS value', [99]);
 // SQL：SELECT ? AS value；参数：[99]
 ```
 
-- `$sql` 为单条可信 SQL 字符串。`$param` 为位置参数数组，按传入顺序绑定，默认空数组。构建成功后清除待构建设置。
+- `$sql` 为单条可信 SQL 字符串。`$param` 为位置参数数组，默认空数组。`raw()` 按传入顺序保存参数值，即使数组元素引用了变量，后续给变量重新赋值也不会改变已编译的参数。构建成功后清除待构建设置。
 - 构建后交给 `Client::query()` 执行。`getLastQuery()` 在读取时生成调试 SQL，仅供查看。执行使用预处理 SQL 和绑定参数。字段列表拆分和调试 SQL 生成均按无注释的 SQL 处理。多语句和直接 CALL 限制同样适用。
 - 调试 SQL 以可还原双精度值的科学计数法展示有限的 PHP 浮点数。
 

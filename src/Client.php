@@ -55,13 +55,13 @@ class Client
     }
 
     /**
-     * 通过服务端预处理执行构造器 SQL，开启事务及表锁命令使用文本协议。
+     * 通过服务端预处理执行构造器 SQL，事务及表锁命令使用文本协议。
      * @return bool|list<array<array-key, mixed>>
      */
     public function query(QueryBuilder $builder,?float $timeout = null): bool|array
     {
         $query = $builder->getLastCompiledQuery();
-        if ($query?->transactionOp === QueryBuilder::TS_OP_START || $this->isTableLock($query?->transactionOp)) {
+        if (self::isTransactionCommand($query?->transactionOp) || $this->isTableLock($query?->transactionOp)) {
             return $this->rawQueryWithin($query->sql, $timeout);
         }
         return $this->queryWithin($query, $timeout);
@@ -86,7 +86,7 @@ class Client
         if ($this->isTableLock($query?->transactionOp)) {
             throw new \InvalidArgumentException('Table lock commands must be executed with query()');
         }
-        if ($query?->transactionOp === QueryBuilder::TS_OP_START) {
+        if (self::isTransactionCommand($query?->transactionOp)) {
             return $this->rawIterate($query->sql, $timeout);
         }
         $execution = $this->beginExecution($timeout);
@@ -166,13 +166,13 @@ class Client
     }
 
     /**
-     * 检查当前连接是否可用。
+     * 探活失败返回 false，协程取消和执行时限异常继续向外传播。
      */
     public function ping(): bool
     {
         try {
             return $this->mysqlClient?->isConnected() === true && $this->mysqlClient->ping();
-        } catch (\Throwable) {
+        } catch (Exception) {
             return false;
         }
     }
@@ -209,6 +209,11 @@ class Client
             $this->close();
         } catch (\Throwable) {
         }
+    }
+
+    private static function isTransactionCommand(?int $operation): bool
+    {
+        return in_array($operation, [QueryBuilder::TS_OP_START, QueryBuilder::TS_OP_COMMIT, QueryBuilder::TS_OP_ROLLBACK], true);
     }
 
     private function isTableLock(?int $operation): bool

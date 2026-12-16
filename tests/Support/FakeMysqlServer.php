@@ -161,7 +161,7 @@ trait FakeMysqlServer
                 throw new \RuntimeException('Fake MySQL server received invalid compressed data');
             }
         }
-        return [ord($header[3]), $payload];
+        return [ord($header[3]), $payload, $uncompressedLength];
     }
 
     private static function sendCompressed(Socket $peer, string $data, int $sequence): void

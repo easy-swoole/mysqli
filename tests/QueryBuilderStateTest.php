@@ -16,6 +16,20 @@ final class QueryBuilderStateTest extends TestCase
             $builder->getLastTransactionOp(), $builder->getLastQuery()];
     }
 
+    public function testRawDetachesReferencedParametersFromTheCompiledQuery(): void
+    {
+        $id = 17;
+        $name = 'Alice';
+        $builder = (new QueryBuilder())->raw('SELECT ?, ?', ['id' => &$id, 8 => &$name]);
+        $query = $builder->getLastCompiledQuery();
+        $id = 18;
+        $name = 'Bob';
+        self::assertSame([17, 'Alice'], $builder->getLastBindParams());
+        $builder->raw('SELECT ?', [$id]);
+        self::assertSame([17, 'Alice'], $query->parameters);
+        self::assertSame("SELECT 17, 'Alice'", $query->toDebugSql());
+    }
+
     public function testGetFieldDistinguishesImplicitAndExplicitFields(): void
     {
         $builder = new QueryBuilder();

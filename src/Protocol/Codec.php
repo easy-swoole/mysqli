@@ -32,7 +32,7 @@ final class Codec
     public static function int2(string $data, int &$offset): int
     {
         self::requireBytes($data, $offset, 2);
-        $value = unpack('v', substr($data, $offset, 2))[1];
+        $value = unpack('v', $data, $offset)[1];
         $offset += 2;
         return $value;
     }
@@ -54,7 +54,7 @@ final class Codec
     public static function int4(string $data, int &$offset): int
     {
         self::requireBytes($data, $offset, 4);
-        $value = unpack('V', substr($data, $offset, 4))[1];
+        $value = unpack('V', $data, $offset)[1];
         $offset += 4;
         return $value;
     }
@@ -70,7 +70,7 @@ final class Codec
             throw new ProtocolException('Malformed MySQL null-terminated string');
         }
         $value = substr($data, $offset, $end - $offset);
-        $offset = min($end + 1, strlen($data));
+        $offset = $end + 1;
         return $value;
     }
 
@@ -174,14 +174,6 @@ final class Codec
             return "\xfd" . substr(pack('V', $value), 0, 3);
         }
         return "\xfe" . pack('V2', $value & 0xffffffff, intdiv($value, 4294967296));
-    }
-
-    /**
-     * 为字符串添加长度编码前缀。
-     */
-    public static function encodeLenencString(string $value): string
-    {
-        return self::encodeLenencInt(strlen($value)) . $value;
     }
 
     /**

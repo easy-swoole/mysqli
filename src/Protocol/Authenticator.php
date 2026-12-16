@@ -6,6 +6,7 @@ namespace EasySwoole\Mysqli\Protocol;
 
 use EasySwoole\Mysqli\Config;
 use EasySwoole\Mysqli\Exception\Exception;
+use EasySwoole\Mysqli\Exception\ProtocolException;
 
 /** @internal 负责握手、TLS 升级和认证；会话状态及错误元数据仍由 Connection 接管。 */
 final class Authenticator
@@ -58,12 +59,11 @@ final class Authenticator
         $highCapabilities = Codec::int2($handshake, $offset);
         $serverCapabilities = $lowCapabilities | ($highCapabilities << 16);
         $authLength = Codec::int1($handshake, $offset);
-        $offset += 10;
         $secondLength = max(13, $authLength - 8);
-        $second = substr($handshake, $offset, min($secondLength, strlen($handshake) - $offset));
-        $offset += strlen($second);
-        $scramble .= rtrim($second, "\0");
-        $scramble = substr($scramble, 0, 20);
+        // 保留区后是认证数据的第二段，两个受支持的插件使用前 20 字节随机数。
+        Codec::requireBytes($handshake, $offset, 10 + $secondLength);
+        $scramble .= substr($handshake, $offset + 10, 12);
+        $offset += 10 + $secondLength;
         $plugin = $offset < strlen($handshake) ? Codec::nullTerminated($handshake, $offset) : 'mysql_native_password';
         $plugin = $plugin ?: 'mysql_native_password';
 
@@ -128,6 +128,9 @@ final class Authenticator
                 $offset = 1;
                 $plugin = Codec::nullTerminated($packet, $offset);
                 $scramble = rtrim(substr($packet, $offset), "\0");
+                if ($scramble === '') {
+                    throw new ProtocolException('Missing MySQL authentication switch scramble');
+                }
                 $this->stream->writePacket($this->authToken($plugin, $this->config->getPassword(), $scramble), $deadline, 'authentication switch');
                 continue;
             }

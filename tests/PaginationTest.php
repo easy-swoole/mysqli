@@ -38,6 +38,8 @@ final class PaginationTest extends TestCase
         self::assertSame($large, Pagination::result([], $large, 1, 1)['lastPage']);
         self::assertSame(3, Pagination::result([], $large, PHP_INT_MAX, 1)['lastPage']);
         self::assertSame(1, Pagination::result([], 0, 20, 1)['lastPage']);
+        self::assertSame(2, Pagination::result([], 40, 20, 1)['lastPage']);
+        self::assertSame(2, Pagination::result([], PHP_INT_MAX, PHP_INT_MAX - 1, 1)['lastPage']);
         self::assertSame(3, Pagination::result([], 41, 20, 1)['lastPage']);
         self::assertSame(PHP_INT_MAX, Pagination::result([], PHP_INT_MAX, 1, 1)['lastPage']);
         self::assertSame('9223372036854775808', Pagination::result([], '9223372036854775808', 1, 1)['lastPage']);

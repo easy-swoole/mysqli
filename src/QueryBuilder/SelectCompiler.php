@@ -169,9 +169,12 @@ final class SelectCompiler
         } elseif ($customFieldsOrRegExp !== null) {
             throw new Exception("Wrong custom field or Regular Expression: {$customFieldsOrRegExp} for column {$orderByField}");
         }
-        // 浮点键使用原始双精度字节，并用数组与普通字符串参数区分。
-        $keyParams = array_map(static fn($value) => is_float($value) ? [pack('E', $value)] : $value, $orderParams);
-        $orderKey = $keyParams === [] ? 'field:' . $orderByField : 'params:' . serialize([$orderByField, $keyParams]);
+        $orderKey = 'field:' . $orderByField;
+        if ($orderParams !== []) {
+            // 浮点键使用原始双精度字节，并用数组与普通字符串参数区分。
+            $keyParams = array_map(static fn($value) => is_float($value) ? [pack('E', $value)] : $value, $orderParams);
+            $orderKey = 'params:' . serialize([$orderByField, $keyParams]);
+        }
         return [$orderKey, ['field' => $orderByField, 'direction' => $orderbyDirection, 'params' => $orderParams]];
     }
 }

@@ -80,7 +80,7 @@ final class QueryCompiler
      * @param State $state
      * @return array{?CompiledQuery, ?CompiledQuery} 计数语句、数据语句
      */
-    public function selectFromState(
+    public static function selectFromState(
         array $state, mixed $tableName, mixed $prefix, mixed $columns, mixed $numRows,
         ?string $countAlias, bool $includeData, array $quoteMode,
     ): array {
@@ -94,20 +94,20 @@ final class QueryCompiler
         $options = $state['queryOptions'];
         $conditions = new ConditionCompiler($buffer);
         $select = new SelectCompiler($buffer, $conditions);
-        $this->appendSelectBody($parts, $select, $conditions);
+        self::appendSelectBody($parts, $select, $conditions);
         // 计数在追加外层排序、分页和行锁之前生成。
         $count = $quotedCountAlias === null ? null
-            : $this->compileCount($buffer, $parts, $projection, $options, $quoteMode, $quotedCountAlias);
+            : self::compileCount($buffer, $parts, $projection, $options, $quoteMode, $quotedCountAlias);
         if (!$includeData) {
             return [$count, null];
         }
 
-        $operation = $this->appendSelectTail($buffer, $parts, $select, $numRows ?? $state['limit']);
+        $operation = self::appendSelectTail($buffer, $parts, $select, $numRows ?? $state['limit']);
         $buffer->sql = self::selectHead($projection ?? '*', $options) . $buffer->sql;
         return [$count, CompiledQuery::fromBuffer($buffer, $options, $operation, $quoteMode)];
     }
 
-    private function appendSelectBody(
+    private static function appendSelectBody(
         QueryParts $parts,
         SelectCompiler $select,
         ConditionCompiler $conditions,
@@ -122,7 +122,7 @@ final class QueryCompiler
         $select->appendUnions($parts->unions);
     }
 
-    private function appendSelectTail(
+    private static function appendSelectTail(
         SqlBuffer $buffer,
         QueryParts $parts,
         SelectCompiler $select,
@@ -153,7 +153,7 @@ final class QueryCompiler
     }
 
     /** @param QuoteMode $quoteMode */
-    private function compileCount(
+    private static function compileCount(
         SqlBuffer $buffer,
         QueryParts $parts,
         ?string $projection,
@@ -180,7 +180,7 @@ final class QueryCompiler
     }
 
     /** @param State $state */
-    public function writeFromState(
+    public static function writeFromState(
         array $state, string $statement, mixed $tableName, mixed $prefix, mixed $numRows,
         mixed $tableData, ?array $fields, bool $batch, array $quoteMode,
     ): CompiledQuery {
@@ -190,7 +190,7 @@ final class QueryCompiler
         $parts = PendingQuery::parts($state);
         $options = $state['queryOptions'];
         $buffer = self::writeHead($statement, $table, $options, $parts->joins !== [], $identifiers);
-        $this->compileWrite($buffer, $parts, $statement, $numRows ?? $state['limit'], $tableData, $allowedFields, $batch);
+        self::compileWrite($buffer, $parts, $statement, $numRows ?? $state['limit'], $tableData, $allowedFields, $batch);
         return CompiledQuery::fromBuffer($buffer, $options, null, $quoteMode);
     }
 
@@ -198,7 +198,7 @@ final class QueryCompiler
      * @param 'INSERT'|'REPLACE'|'UPDATE'|'DELETE' $statement
      * @param array<string, true>|null $fields
      */
-    public function compileWrite(
+    private static function compileWrite(
         SqlBuffer $buffer,
         QueryParts $parts,
         string $statement,

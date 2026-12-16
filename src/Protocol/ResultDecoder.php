@@ -39,6 +39,10 @@ final class ResultDecoder
     /** 从结果集结束包解码服务端状态。 */
     public static function parseEofStatus(string $packet): int
     {
+        // 协议 4.1 的 EOF 固定为标记、两字节警告数和两字节状态。
+        if (strlen($packet) !== 5 || $packet[0] !== "\xfe") {
+            throw new ProtocolException('Malformed MySQL EOF packet');
+        }
         $offset = 3;
         return Codec::int2($packet, $offset);
     }
@@ -102,10 +106,10 @@ final class ResultDecoder
         return match ($column->type) {
             Column::TYPE_TINY,
             Column::TYPE_SHORT,
-            Column::TYPE_LONG,
-            Column::TYPE_LONGLONG,
             Column::TYPE_INT24,
-            Column::TYPE_YEAR => self::integerValue($value, $column->isUnsigned()),
+            Column::TYPE_YEAR => (int) $value,
+            Column::TYPE_LONG => PHP_INT_SIZE === 8 ? (int) $value : self::integerValue($value, $column),
+            Column::TYPE_LONGLONG => self::integerValue($value, $column),
             Column::TYPE_FLOAT, Column::TYPE_DOUBLE => (float) $value,
             default => $value,
         };
@@ -122,12 +126,11 @@ final class ResultDecoder
         $offset = 1;
         $bitmapLength = intdiv(count($columns) + 9, 8);
         Codec::requireBytes($packet, $offset, $bitmapLength);
-        $bitmap = substr($packet, $offset, $bitmapLength);
         $offset += $bitmapLength;
         $row = [];
         foreach ($columns as $index => $column) {
             $bit = $index + 2;
-            if ((ord($bitmap[intdiv($bit, 8)]) & (1 << ($bit % 8))) !== 0) {
+            if ((ord($packet[1 + intdiv($bit, 8)]) & (1 << ($bit % 8))) !== 0) {
                 $row[$column->name] = null;
                 continue;
             }
@@ -185,9 +188,9 @@ final class ResultDecoder
     private static function unpackFloat(string $packet, int &$offset, int $bytes): float
     {
         Codec::requireBytes($packet, $offset, $bytes);
-        $raw = substr($packet, $offset, $bytes);
+        $value = unpack($bytes === 4 ? 'g' : 'e', $packet, $offset)[1];
         $offset += $bytes;
-        return unpack($bytes === 4 ? 'g' : 'e', $raw)[1];
+        return $value;
     }
 
     /**
@@ -244,20 +247,16 @@ final class ResultDecoder
     /**
      * 转换文本整数，超大无符号值保留为字符串。
      */
-    private static function integerValue(string $value, bool $unsigned): int|string
+    private static function integerValue(string $value, Column $column): int|string
     {
-        if ($unsigned && self::compareUnsignedDecimal($value, (string) PHP_INT_MAX) > 0) {
-            return $value;
+        $max = (string) PHP_INT_MAX;
+        if (strlen($value) >= strlen($max) && $column->isUnsigned()) {
+            // ZEROFILL 的前导零只在比较时忽略，溢出时仍返回原始字符串。
+            $digits = ltrim($value, '0');
+            if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+                return $value;
+            }
         }
         return (int) $value;
     }
-
-    /**
-     * 比较两个无符号十进制整数字符串的大小。
-     */
-    private static function compareUnsignedDecimal(string $left, string $right): int
-    {
-        $left = ltrim($left, '0') ?: '0';
-        $right = ltrim($right, '0') ?: '0';
-        return strlen($left) <=> strlen($right) ?: strcmp($left, $right);
-    }}
+}

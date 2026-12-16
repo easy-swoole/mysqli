@@ -23,6 +23,8 @@ final class Connection
     private const COM_STMT_EXECUTE = 0x17;
     private const COM_STMT_CLOSE = 0x19;
 
+    private const SERVER_MORE_RESULTS_EXISTS = 0x0008;
+
     private PacketStream $stream;
     private SessionState $state;
     private bool $busy = false;
@@ -498,7 +500,7 @@ final class Connection
         $row = $this->stream->readPacket($deadline, 'result row');
         $this->throwIfError($row, $sql, $serverError);
         if ($this->isEof($row)) {
-            $this->state->applyServerStatus(ResultDecoder::parseEofStatus($row));
+            $this->applyResultStatus(ResultDecoder::parseEofStatus($row));
             return null;
         }
         return $binary ? ResultDecoder::parseBinaryRow($row, $columns) : ResultDecoder::parseTextRow($row, $columns);
@@ -516,6 +518,8 @@ final class Connection
         if ($count > 0) {
             $terminator = $this->stream->readPacket($deadline, 'prepare metadata terminator');
             $this->throwIfError($terminator, 'prepare');
+            // 此处只校验定义列表结束包，语句尚未执行。
+            ResultDecoder::parseEofStatus($terminator);
         }
     }
 
@@ -524,8 +528,19 @@ final class Connection
      */
     private function applyOk(string $packet): void
     {
-        [$this->affected_rows, $this->insert_id, $status] = ResultDecoder::parseOk($packet);
+        [$affectedRows, $insertId, $status] = ResultDecoder::parseOk($packet);
+        $this->applyResultStatus($status);
+        $this->affected_rows = $affectedRows;
+        $this->insert_id = $insertId;
+    }
+
+    private function applyResultStatus(int $status): void
+    {
+        // 先记录已确认的事务状态，再由现有协议异常路径关闭仍有未读结果的会话。
         $this->state->applyServerStatus($status);
+        if (($status & self::SERVER_MORE_RESULTS_EXISTS) !== 0) {
+            throw new ProtocolException('Multiple results are not supported');
+        }
     }
 
     /**

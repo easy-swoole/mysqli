@@ -360,6 +360,34 @@ final class CancellationTest extends TestCase
         $this->assertServerCompleted($done);
     }
 
+    #[DataProvider('businessWaitModes')]
+    public function testPingPreservesCoroutineInterruptions(string $mode): void
+    {
+        $ready = new Channel(1);
+        [$client, $done, $config] = $this->fakeServer(static function (Socket $listener) use ($ready): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            self::assertSame("\x0e", self::receivePacket($peer)[1]);
+            $ready->push(true);
+            self::assertPeerClosed($peer, 3.0);
+            $peer->close();
+        });
+        $config->setTimeout(5.0);
+        $client->connect();
+        $connection = $client->mysqlClient();
+        $error = $this->interruptWhenReady($ready, static function () use ($client): void {
+            self::assertFalse($client->ping());
+        }, $mode);
+        $this->assertServerCompleted($done);
+        self::assertFalse($connection->isConnected());
+        self::assertFalse($connection->isBusy());
+        if ($mode === 'default') {
+            self::assertNull($error);
+        } else {
+            self::assertInstanceOf($mode === 'time_limit' ? CoroutineTimeoutException::class : CanceledException::class, $error);
+        }
+    }
+
     public static function cancellationModes(): array
     {
         $modes = ['default cancellation' => [false]];

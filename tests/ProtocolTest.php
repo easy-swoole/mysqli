@@ -24,43 +24,128 @@ final class ProtocolTest extends TestCase
     use FakeMysqlServer;
 
     #[DataProvider('ownedStatementModes')]
-    public function testBuilderStartsTransactionsUsingTheTextProtocol(bool $streamed): void
+    public function testBuilderTransactionCommandsUseTheTextProtocol(bool $streamed): void
     {
         [$client, $completed] = $this->fakeServer(static function (Socket $listener): void {
             $peer = $listener->accept(1.0);
             self::acceptSession($peer);
-            self::assertSame("\x03start transaction", self::receivePacket($peer)[1]);
-            self::sendPacket($peer, self::ok(3), 1);
-            self::assertSame("\x03ROLLBACK", self::receivePacket($peer)[1]);
-            self::sendPacket($peer, self::ok(), 1);
+            foreach (['commit', 'rollback'] as $completion) {
+                self::assertSame("\x03start transaction", self::receivePacket($peer)[1]);
+                self::sendPacket($peer, self::ok(3), 1);
+                self::assertSame("\x03" . $completion, self::receivePacket($peer)[1]);
+                self::sendPacket($peer, self::ok(), 1);
+            }
             self::assertSame("\x01", self::receivePacket($peer)[1]);
             $peer->close();
         });
         $client->connect();
-        $calls = 0;
-        $client->onQuery(static function ($result, Client $client) use (&$calls): void {
+        $states = [];
+        $client->onQuery(static function ($result, Client $client) use (&$states): void {
             self::assertTrue($result);
             self::assertSame(0, $client->getLastInsertId());
             self::assertSame(0, $client->getLastAffectRows());
-            self::assertTrue($client->mysqlClient()->inTransaction());
-            $calls++;
+            $states[] = $client->mysqlClient()->inTransaction();
         });
         $builder = new QueryBuilder();
-        $builder->startTransaction();
         try {
-            if ($streamed) {
-                $stream = $client->iterate($builder);
-                self::assertTrue($stream->isComplete());
-                self::assertSame([], iterator_to_array($stream));
-                $stream->close();
-            } else {
-                self::assertTrue($client->query($builder));
+            foreach (['startTransaction', 'commit', 'startTransaction', 'rollback'] as $operation) {
+                $builder->{$operation}();
+                if ($streamed) {
+                    $stream = $client->iterate($builder);
+                    self::assertTrue($stream->isComplete());
+                    self::assertSame([], iterator_to_array($stream));
+                    $stream->close();
+                } else {
+                    self::assertTrue($client->query($builder));
+                }
+                self::assertFalse($client->mysqlClient()->isBusy());
             }
-            self::assertSame(1, $calls);
-            self::assertFalse($client->mysqlClient()->isBusy());
-            self::assertTrue($client->mysqlClient()->rollback());
+            self::assertSame([true, false, true, false], $states);
         } finally { $client->close(); }
         $this->assertServerCompleted($completed);
+    }
+
+    public function testEmptyAuthenticationSwitchScrambleStopsBeforeResponse(): void
+    {
+        [$client, $done, $config] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::sendPacket($peer, self::handshake(), 0);
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\xfecaching_sha2_password\0\0", 2);
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $config->setPassword('test-password');
+        try {
+            $client->connect();
+            self::fail('Expected an invalid authentication switch');
+        } catch (ProtocolException $error) {
+            self::assertNull($client->mysqlClient());
+        }
+        $this->assertServerCompleted($done);
+    }
+
+    #[TestWith([1, 0, 'bad'])]
+    #[TestWith([0, 1, "\xfe\0"])]
+    public function testInvalidPrepareTerminatorsInvalidateSession(int $params, int $columns, string $end): void
+    {
+        [$client, $done] = $this->fakeServer(static function (Socket $listener) use ($params, $columns, $end): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            self::receivePacket($peer);
+            self::sendPacket($peer, "\0" . pack('VvvCv', 7, $columns, $params, 0, 0), 1);
+            self::sendPacket($peer, self::column('n', 8), 2);
+            self::sendPacket($peer, $end, 3);
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $client->connect();
+        try {
+            $client->prepare($params ? 'DO ?' : 'SELECT 1 AS n');
+            self::fail('Invalid metadata must not return a statement');
+        } catch (ProtocolException) {
+            self::assertFalse($client->mysqlClient()->isConnected());
+            self::assertFalse($client->mysqlClient()->isBusy());
+        }
+        $this->assertServerCompleted($done);
+    }
+
+    #[DataProvider('queryEntrances')]
+    public function testMoreResultsClosesSessionBeforeReportingSuccess(string $entrance): void
+    {
+        $prepared = $entrance === 'query' || $entrance === 'iterate';
+        [$client, $done] = $this->fakeServer(static function (Socket $listener) use ($prepared): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer);
+            if ($prepared) {
+                self::receivePacket($peer);
+                self::sendPreparedMetadata($peer, 7, 0, 'id', 8);
+            }
+            self::receivePacket($peer);
+            if ($prepared) {
+                self::sendResultHeader($peer, 'id', 8, true);
+                self::sendPacket($peer, self::eof(0x000b), 4);
+            } else {
+                self::sendPacket($peer, self::ok(0x000b), 1);
+            }
+            // 第一个结果尚有后续响应，不能再发送语句关闭命令或新查询。
+            self::assertSame('', $peer->recvAll(1, 1.0));
+            $peer->close();
+        });
+        $client->connect();
+        $client->onQuery(static function (): void { self::fail('Unexpected success callback'); });
+        try {
+            $result = $client->{$entrance}($prepared ? (new QueryBuilder())->raw('SELECT 1 AS id') : 'DO 1');
+            if ($result instanceof \Traversable) { iterator_to_array($result); }
+            self::fail('Expected a protocol error for multiple results');
+        } catch (ProtocolException $error) {
+            self::assertStringContainsString('Multiple results', $error->getMessage());
+            self::assertFalse($client->mysqlClient()->isConnected());
+            self::assertTrue($client->mysqlClient()->isTransactionLost());
+            self::assertFalse($client->mysqlClient()->isBusy());
+            self::assertNull($client->getLastAffectRows());
+        }
+        $this->assertServerCompleted($done);
     }
 
     public function testPublicKeyErrorsKeepTheServerCodeAndMessage(): void
@@ -498,6 +583,31 @@ final class ProtocolTest extends TestCase
         self::assertFalse($client->mysqlClient()->isConnected());
         self::assertNull($client->getLastAffectRows());
         $this->assertServerCompleted($completed);
+    }
+
+    public function testSmallPacketsUseUncompressedPayloadInCompressedFrames(): void
+    {
+        [$client, $done, $config] = $this->fakeServer(static function (Socket $listener): void {
+            $peer = $listener->accept(1.0);
+            self::acceptSession($peer, true);
+            foreach ([49, 50] as $size) {
+                [$sequence, $packet, $originalLength] = self::receiveCompressed($peer);
+                self::assertSame(0, $sequence);
+                self::assertSame($size, strlen($packet));
+                self::assertSame($size < 50 ? 0 : $size, $originalLength);
+                self::sendCompressed($peer, self::classicPacket(self::ok(), 1), 1);
+            }
+            $peer->close();
+        });
+        $config->setCompress(true);
+        $client->connect();
+        try {
+            foreach ([49, 50] as $size) {
+                // 四字节包头和一字节命令也计入压缩前的长度。
+                self::assertTrue($client->rawQuery(str_pad('DO 1', $size - 5)));
+            }
+        } finally { $client->close(); }
+        $this->assertServerCompleted($done);
     }
 
     public function testCompressedResponseSurvivesFlushAndSequenceWrap(): void

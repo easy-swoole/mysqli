@@ -23,11 +23,17 @@ final class Pagination
      * @param array<array-key, mixed> $items
      * @return array{items: array<array-key, mixed>, total: int|string, page: int, perPage: int, lastPage: int|string}
      */
-    public static function result(array $items, mixed $total, int $perPage, int $page): array
+    public static function result(array $items, int|string $total, int $perPage, int $page): array
     {
-        $last = self::ceilDivide((string) $total, (string) $perPage);
+        if (is_int($total)) {
+            // 先减后除，避免总数接近 PHP_INT_MAX 时加法溢出。
+            $lastPage = $total === 0 ? 1 : intdiv($total - 1, $perPage) + 1;
+        } else {
+            $last = self::ceilDivide($total, (string) $perPage);
+            $lastPage = self::integer($last === '0' ? '1' : $last);
+        }
         return ['items' => $items, 'total' => $total, 'page' => $page,
-            'perPage' => $perPage, 'lastPage' => self::integer($last === '0' ? '1' : $last)];
+            'perPage' => $perPage, 'lastPage' => $lastPage];
     }
 
     private static function integer(string $digits): int|string

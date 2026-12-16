@@ -104,6 +104,33 @@ final class ProtocolPayloadTest extends TestCase
         return [['', Column::TYPE_LONG], ["\0", Column::TYPE_LONG], ["\0\0\x01", Column::TYPE_LONG], ["\0\0\x01", Column::TYPE_DOUBLE]];
     }
 
+    public function testBinaryNullBitmapAndOffsetsAcrossBytes(): void
+    {
+        $columns = [
+            new Column('a', Column::TYPE_TINY, 0), new Column('b', Column::TYPE_SHORT, 0),
+            new Column('c', Column::TYPE_FLOAT, 0), new Column('d', Column::TYPE_LONG, 0),
+            new Column('e', Column::TYPE_DOUBLE, 0), new Column('f', Column::TYPE_YEAR, 0),
+            new Column('g', Column::TYPE_DOUBLE, 0), new Column('h', Column::TYPE_VAR_STRING, 0),
+        ];
+        // 空值位图保留前两位，a 和 g 分处两个字节。
+        $packet = "\0\x04\x01" . pack('vgVev', 257, 1.25, 70000, -2.5, 2026) . "\x02ok";
+        self::assertSame(['a' => null, 'b' => 257, 'c' => 1.25, 'd' => 70000,
+            'e' => -2.5, 'f' => 2026, 'g' => null, 'h' => 'ok'], ResultDecoder::parseBinaryRow($packet, $columns));
+    }
+
+    public function testUnsignedTextIntegersPreserveRangeAndPadding(): void
+    {
+        $values = ['4294967295', (string) PHP_INT_MAX, '00000000000000000009', '09223372036854775808', '18446744073709551615'];
+        $packet = '';
+        $columns = [];
+        foreach ($values as $i => $value) {
+            $columns[] = new Column('c' . $i, $i === 0 ? Column::TYPE_LONG : Column::TYPE_LONGLONG, 0x20);
+            $packet .= chr(strlen($value)) . $value;
+        }
+        self::assertSame(['c0' => PHP_INT_SIZE === 8 ? 4294967295 : '4294967295', 'c1' => PHP_INT_MAX,
+            'c2' => 9, 'c3' => $values[3], 'c4' => $values[4]], ResultDecoder::parseTextRow($packet, $columns));
+    }
+
     public function testInvalidLengthMarkerIsRejected(): void
     {
         $offset = 0;

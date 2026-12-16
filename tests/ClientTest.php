@@ -35,12 +35,12 @@ final class ClientTest extends TestCase
     }
 
     #[DataProvider('transactionEntrances')]
-    public function testBuilderTransactionsCommitAndRollbackWithTheCurrentSession(bool $streamedStart): void
+    public function testBuilderTransactionsCommitAndRollbackWithTheCurrentSession(bool $streamed): void
     {
         $builder = new QueryBuilder();
         foreach (['commit', 'rollback'] as $completion) {
             $builder->startTransaction();
-            if ($streamedStart) {
+            if ($streamed) {
                 $stream = $this->client->iterate($builder);
                 self::assertTrue($stream->isComplete());
                 self::assertSame([], iterator_to_array($stream));
@@ -54,7 +54,13 @@ final class ClientTest extends TestCase
             self::assertSame(1, $this->client->getLastAffectRows());
 
             $builder->{$completion}();
-            self::assertTrue($this->client->query($builder));
+            if ($streamed) {
+                $stream = $this->client->iterate($builder);
+                self::assertTrue($stream->isComplete());
+                self::assertSame([], iterator_to_array($stream));
+            } else {
+                self::assertTrue($this->client->query($builder));
+            }
             self::assertFalse($this->client->mysqlClient()->inTransaction());
             self::assertFalse($this->client->mysqlClient()->isTransactionLost());
             self::assertSame([['total' => 2]], $this->client->rawQuery('SELECT COUNT(*) AS total FROM student'));
