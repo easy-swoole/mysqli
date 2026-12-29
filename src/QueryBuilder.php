@@ -37,6 +37,7 @@ class QueryBuilder
     /** @var State 写时复制状态；克隆对象不会共享可变状态对象。 */
     private array $pending = PendingQuery::DEFAULTS;
     private ?CompiledQuery $compiled = null;
+    private ?CompiledQuery $totalCountQuery = null;
     /** @var QuoteMode NO_BACKSLASH_ESCAPES、ANSI_QUOTES 和可选的 Big5 扫描模式。 */
     private array $quoteMode = [false, false];
 
@@ -553,10 +554,17 @@ class QueryBuilder
         return ['sql' => $sql, 'field' => $field];
     }
 
-    /** 设置本次查询是否添加 SQL_CALC_FOUND_ROWS。 */
+    /** 设置下一次 get() 是否同时编译独立的总数查询。 */
     public function withTotalCount(bool $enabled = true): QueryBuilder
     {
-        return $this->toggleQueryOption('SQL_CALC_FOUND_ROWS', $enabled);
+        $this->pending['withTotalCount'] = $enabled;
+        return $this;
+    }
+
+    /** 读取待构建查询的总数开关。 */
+    public function isWithTotalCount(): bool
+    {
+        return $this->pending['withTotalCount'];
     }
 
     // SELECT 与聚合
@@ -576,8 +584,10 @@ class QueryBuilder
     /** SELECT查询 */
     public function get(mixed $tableName, mixed $numRows = null, mixed $columns = null): QueryBuilder
     {
-        [, $query] = $this->compileSelect($tableName, $numRows, $columns);
-        return $this->publishBuild($query);
+        [$count, $query] = $this->compileSelect(
+            $tableName, $numRows, $columns, countAlias: $this->pending['withTotalCount'] ? 'aggregate' : null,
+        );
+        return $this->publishBuild($query, $count);
     }
 
     /** 统计筛选结果的行数或分组数，忽略整体排序、分页和锁。 */
@@ -797,6 +807,18 @@ class QueryBuilder
     public function getLastCompiledQuery(): ?CompiledQuery
     {
         return $this->compiled;
+    }
+
+    /** 返回独立的总数构造器，沿用编译时的字符集和引号模式。 */
+    public function getTotalCountBuilder(): ?QueryBuilder
+    {
+        $count = $this->totalCountQuery;
+        if ($count === null) {
+            return null;
+        }
+        $builder = new self();
+        $builder->quoteMode = $count->quoteMode;
+        return $builder->publishBuild($count);
     }
 
     /** 获取构建的SQL */
@@ -1072,9 +1094,10 @@ class QueryBuilder
         return $this->publishBuild($query);
     }
 
-    private function publishBuild(CompiledQuery $query): QueryBuilder
+    private function publishBuild(CompiledQuery $query, ?CompiledQuery $count = null): QueryBuilder
     {
         $this->compiled = $query;
+        $this->totalCountQuery = $count;
         $this->pending = PendingQuery::DEFAULTS;
         return $this;
     }

@@ -3018,6 +3018,17 @@
                         "null"
                     ]
                 },
+                "getTotalCountBuilder": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "returnByReference": false,
+                    "parameters": [],
+                    "returnType": [
+                        "EasySwoole\\Mysqli\\QueryBuilder",
+                        "null"
+                    ]
+                },
                 "groupBy": {
                     "visibility": "public",
                     "static": false,
@@ -3391,6 +3402,16 @@
                     ]
                 },
                 "isSubQuery": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "returnByReference": false,
+                    "parameters": [],
+                    "returnType": [
+                        "bool"
+                    ]
+                },
+                "isWithTotalCount": {
                     "visibility": "public",
                     "static": false,
                     "final": false,

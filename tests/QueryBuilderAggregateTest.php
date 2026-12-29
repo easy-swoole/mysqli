@@ -30,8 +30,12 @@ final class QueryBuilderAggregateTest extends TestCase
         $builder = (new QueryBuilder())->fromSub($source, 's')
             ->join('users u', new Expression('u.id=s.id AND u.flag=?', [3]), 'LEFT')->joinWhere('users u', 'u.enabled', true)
             ->where('s.score', 5, '>')->groupBy('s.id')->havingRaw('COUNT(*) > ?', [6])
-            ->union($branch)->orderByRaw('FIELD(id, ?) ASC', [9])->get(null, null, [new Expression('? AS id', [1])]);
+            ->union($branch)->orderByRaw('FIELD(id, ?) ASC', [9])->withTotalCount()->get(null, null, [new Expression('? AS id', [1])]);
         self::assertSame([1, 2, 'open', 3, true, 5, 6, 7, 8, 9], $builder->getLastBindParams());
+        $counter = $builder->getTotalCountBuilder();
+        self::assertSame([1, 2, 'open', 3, true, 5, 6, 7, 8], $counter->getLastBindParams());
+        self::assertSame(9, substr_count($counter->getLastPrepareQuery(), '?'));
+        self::assertStringNotContainsString('FIELD(', $counter->getLastPrepareQuery());
         self::assertStringContainsString('FROM (SELECT ? AS id, score FROM `orders` WHERE `state` = ?) AS `s` LEFT JOIN', $this->sql($builder));
         self::assertSame(10, substr_count($builder->getLastPrepareQuery(), '?'));
     }
@@ -136,7 +140,8 @@ final class QueryBuilderAggregateTest extends TestCase
             ->limit(0, 10)->skipLocked()->withTotalCount()->count(tableName: 'orders');
         self::assertStringStartsWith('SELECT COUNT(*) AS `aggregate` FROM (SELECT', $this->sql($builder));
         self::assertStringContainsString('WHERE `tenantId` = ?', $this->sql($builder));
-        foreach (['ORDER BY', 'FOR UPDATE', 'SKIP LOCKED', 'SQL_CALC_FOUND_ROWS'] as $removed) {
+        self::assertNull($builder->getTotalCountBuilder());
+        foreach (['ORDER BY', 'FOR UPDATE', 'SKIP LOCKED'] as $removed) {
             self::assertStringNotContainsString($removed, $builder->getLastPrepareQuery());
         }
         self::assertSame(1, substr_count($builder->getLastPrepareQuery(), 'LIMIT'));

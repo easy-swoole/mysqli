@@ -70,6 +70,19 @@ final class PaginationTest extends TestCase
         self::assertStringNotContainsString('LIMIT', $template->getLastPrepareQuery());
     }
 
+    public function testTotalCountUsesASeparatePreparedStatementOnlyWhenExecuted(): void
+    {
+        $client = $this->client([[['id' => 3]], [['aggregate' => 45]]]);
+        $builder = (new QueryBuilder())->where('tenantId', 7)->orderByRaw('FIELD(id, ?) DESC', [99])
+            ->limit(20, 1)->withTotalCount()->get('orders', columns: 'id');
+        $counter = $builder->getTotalCountBuilder();
+        self::assertSame([['id' => 3]], $client->query($builder));
+        self::assertSame([[$builder->getLastPrepareQuery(), [7, 99]]], $this->queries);
+        self::assertSame([['aggregate' => 45]], $client->query($counter));
+        self::assertSame([$counter->getLastPrepareQuery(), [7]], $this->queries[1]);
+        self::assertStringNotContainsString('ORDER BY', $this->queries[1][0]);
+    }
+
     public function testClientPreservesUnsignedCountPrecision(): void
     {
         $total = '18446744073709551615';

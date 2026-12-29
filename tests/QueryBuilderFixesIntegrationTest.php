@@ -549,6 +549,13 @@ SQL;
         $page = $this->client->paginate($template, null, 1, 2);
         self::assertSame(2, $page['total']);
         self::assertSame([['id' => 3, 'score' => 130]], $page['items']);
+
+        $template->withTotalCount()->get(null, [1, 1]);
+        $counter = $template->getTotalCountBuilder();
+        self::assertSame($pageData->parameters, $template->getLastBindParams());
+        self::assertSame($pageCount->parameters, $counter->getLastBindParams());
+        self::assertSame($page['items'], $this->client->query($template));
+        self::assertSame($page['total'], $this->client->query($counter)[0]['aggregate']);
     }
 
     public function testJoinedAndConditionSubqueriesRetainTheirValuesInPagination(): void
@@ -569,6 +576,30 @@ SQL;
         $page = $this->client->paginate($template, 'qb_fix_orders o', 1);
         self::assertSame(1, $page['total']);
         self::assertSame([['order_id' => 1, 'user_id' => 1]], $page['items']);
+
+        $template->withTotalCount()->get('qb_fix_orders o', [1, 1]);
+        self::assertSame([], $this->client->query($template));
+        $counter = $template->getTotalCountBuilder();
+        self::assertSame([1, 10], $counter->getLastBindParams());
+        self::assertSame([['aggregate' => 1]], $this->client->query($counter));
+    }
+
+    public function testTotalCountBindsQuotedValuesAndCountsGroupsAfterHaving(): void
+    {
+        $this->createOrders();
+        $builder = (new QueryBuilder())->noBackslashEscapes()->ansiQuotes()->withTotalCount()
+            ->where('status', "O'Reilly")->get('qb_fix_orders', 1, 'id');
+        self::assertSame([['id' => 3]], $this->client->query($builder));
+        self::assertSame([['aggregate' => 1]], $this->client->query($builder->getTotalCountBuilder()));
+
+        $builder->withTotalCount()->where('id', 0, '>')->groupBy('tenantId')
+            ->havingRaw('gross > ?', [35])->orderByRaw('FIELD(tenantId, ?) DESC', [2])
+            ->get('qb_fix_orders', 1, ['tenantId', new Expression('SUM(score + ?) AS gross', [1])]);
+        $counter = $builder->getTotalCountBuilder();
+        self::assertSame([1, 0, 35, 2], $builder->getLastBindParams());
+        self::assertSame([1, 0, 35], $counter->getLastBindParams());
+        self::assertSame(2, $this->client->query($builder)[0]['tenantId']);
+        self::assertSame([['aggregate' => 1]], $this->client->query($counter));
     }
 
     public function testGetOneUsesConfiguredAndExplicitProjection(): void
@@ -599,7 +630,9 @@ SQL;
                 self::assertStringNotContainsString($option, $count->getLastPrepareQuery());
                 self::assertContains($option, $template->getQueryOptions());
             }
-            $data = (clone $template)->get($table);
+            $data = (clone $template)->withTotalCount()->get($table, 1);
+            self::assertSame([['tenantId' => 1]], $this->client->query($data));
+            self::assertSame([['aggregate' => 2]], $this->client->query($data->getTotalCountBuilder()));
             foreach ($options as $option) {
                 self::assertStringContainsString($option, $data->getLastPrepareQuery());
             }

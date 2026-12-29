@@ -30,6 +30,66 @@ final class QueryBuilderStateTest extends TestCase
         self::assertSame("SELECT 17, 'Alice'", $query->toDebugSql());
     }
 
+    public function testTotalCountKeepsAnIndependentSnapshotUntilTheNextSuccessfulBuild(): void
+    {
+        $builder = new QueryBuilder();
+        self::assertFalse($builder->isWithTotalCount());
+        self::assertNull($builder->getTotalCountBuilder());
+        $builder->big5()->noBackslashEscapes()->where('name', "O'Reilly")->withTotalCount();
+        self::assertNull($builder->getTotalCountBuilder());
+        $builder->get('users', 1);
+        self::assertFalse($builder->isWithTotalCount());
+        $data = $builder->getLastCompiledQuery();
+        $counter = $builder->getTotalCountBuilder();
+        $count = $counter->getLastCompiledQuery();
+        self::assertSame($data->quoteMode, $count->quoteMode);
+        self::assertSame(["O'Reilly"], $count->parameters);
+        self::assertStringNotContainsString("O'Reilly", $count->sql);
+        self::assertStringContainsString("'O''Reilly'", $counter->getLastQuery());
+        self::assertNull($counter->getTotalCountBuilder());
+
+        $builder->big5(false)->noBackslashEscapes(false)->withTotalCount()->reset();
+        self::assertFalse($builder->isWithTotalCount());
+        $counter->get('other');
+        $saved = $builder->getTotalCountBuilder();
+        self::assertSame($count, $saved->getLastCompiledQuery());
+        self::assertSame($data, $builder->getLastCompiledQuery());
+        $builder->get('users');
+        self::assertNull($builder->getTotalCountBuilder());
+        self::assertSame($count, $saved->getLastCompiledQuery());
+        $builder->withTotalCount()->get('orders')->where('id', 1)->update('orders', ['status' => 'paid']);
+        self::assertNull($builder->getTotalCountBuilder());
+    }
+
+    public function testTotalCountBuilderInheritsModesFromCompilationEvenAfterSourceChanges(): void
+    {
+        $builder = (new QueryBuilder())->big5()->ansiQuotes()->noBackslashEscapes()
+            ->withTotalCount()->get('users');
+        $builder->big5(false)->ansiQuotes(false)->noBackslashEscapes(false);
+        $counter = $builder->getTotalCountBuilder();
+        $name = "\xA5\x60";
+        self::assertSame("`{$name}`", $counter->quoteIdentifier($name));
+
+        // 重新构建才能验证构造器本身的模式，原 COUNT 快照已记录引号规则。
+        $counter->reset()->raw('SELECT ?', ["O'Reilly"]);
+        self::assertSame("SELECT 'O''Reilly'", $counter->getLastQuery());
+        self::assertSame($builder->getLastCompiledQuery()->quoteMode, $counter->getLastCompiledQuery()->quoteMode);
+    }
+
+    public function testFailedSelectTailDoesNotPublishAPartialCount(): void
+    {
+        $builder = (new QueryBuilder())->withTotalCount()->where('id', 1)->get('users');
+        $data = $builder->getLastCompiledQuery();
+        $count = $builder->getTotalCountBuilder()->getLastCompiledQuery();
+        try {
+            $builder->withTotalCount()->where('id', 2)->forUpdate()->lockInShareMode()->get('orders');
+            self::fail('Expected conflicting locks');
+        } catch (\InvalidArgumentException) {
+            self::assertSame($data, $builder->getLastCompiledQuery());
+            self::assertSame($count, $builder->getTotalCountBuilder()->getLastCompiledQuery());
+        }
+    }
+
     public function testGetFieldDistinguishesImplicitAndExplicitFields(): void
     {
         $builder = new QueryBuilder();

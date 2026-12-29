@@ -272,7 +272,7 @@ $page = $client->paginate($template, 'orders', perPage: 20, page: 2, timeout: 3.
 // ['items' => [...], 'total' => 42, 'page' => 2, 'perPage' => 20, 'lastPage' => 3]
 ```
 
-- 从模板的待构建状态生成 COUNT 和当前页语句，再依次执行。两条语句共享表、投影和筛选条件。COUNT 采用 `count()` 的结果集行数规则，带 FROM 子查询时将 `$table` 传 `null`。
+- 从模板的待构建状态生成 COUNT 和当前页语句，再依次执行。无需调用 `withTotalCount()`，模板的待构建状态和已发布结果保持不变。两条语句共享表、投影和筛选条件。COUNT 采用 `count()` 的结果集行数规则，带 FROM 子查询时将 `$table` 传 `null`。
 - JOIN 分页在查询模板上用 `fields()` 显式选列。同名列分别起别名，确保 `items` 能按列名取到各自的值。
 - `$page`、`$perPage` 必须为正整数，偏移超出 PHP 整数范围时报错；页码从 1 开始，不自动调整超出末页的请求。`total = 0` 时 `lastPage = 1`。
 - `total` 和 `lastPage` 超过 PHP_INT_MAX 时返回十进制字符串，保留大数精度；业务不要强制转换为 int 或 float。
@@ -781,14 +781,31 @@ $builder->setQueryOption(['LOW_PRIORITY', 'IGNORE'])->insert('users', ['id' => 2
 
 ### `withTotalCount(bool $enabled = true)`
 
-`withTotalCount()` 添加 `SQL_CALC_FOUND_ROWS`，`withTotalCount(false)` 从待构建查询移除该选项。连续设置分页时，可以把本次的总数开关直接传入。其他查询选项继续生效。
+在 `get()` 前调用，按同一份查询条件同时构建数据查询和独立的 COUNT 查询。`withTotalCount(false)` 取消本次统计。这个开关独立于 `getQueryOptions()` 和 `getLastQueryOptions()`。
 
 ```php
-$builder->limit(0, 20)->withTotalCount()
-    ->limit(20, 20)->withTotalCount(false)
-    ->get('orders');
-// 第二页的 SQL 使用 LIMIT 20, 20，不含 SQL_CALC_FOUND_ROWS。
+$builder = (new QueryBuilder())->where('tenantId', 7)
+    ->orderByDesc('id')->limit(20, 20)->withTotalCount();
+$builder->get('orders');
+$counter = $builder->getTotalCountBuilder();
+
+$rows = $client->query($builder);
+$total = $counter === null ? null : $client->query($counter)[0]['aggregate'];
 ```
+
+- `Client::query()` 只执行传入的语句。需要自动查询总数和当前页并共用超时预算时，使用 `Client::paginate()`。
+- 两条查询各自通过预处理绑定参数。外层排序中的参数只属于数据查询，请直接执行各自的构造器。并发写入时两次读取可能看到不同的数据，需要一致快照时由调用方安排事务。
+
+### `isWithTotalCount(): bool`
+
+读取待构建的总数开关。默认关闭，成功构建或 `reset()` 后恢复为 `false`。构建后用 `getTotalCountBuilder()` 读取结果。
+
+### `getTotalCountBuilder(): ?QueryBuilder`
+
+返回最近一次成功构建所附的 COUNT 查询，结果列名为 `aggregate`。未构建或最近一次构建没有附带 COUNT 时返回 `null`。每次读取都返回独立的构造器，共享同一份只读编译结果。修改返回的构造器不会改变原查询。`reset()` 和构建失败都保留上次的已发布结果。
+
+- 统计规则与 `count()` 相同。忽略外层排序、分页和行锁，保留子查询与 UNION 分支自己的排序、分页和参数。GROUP BY 和 HAVING 统计筛选后的分组数，DISTINCT 和 UNION 按最终结果行计数。
+- JOIN 按连接后的结果行计数。请显式选列，为同名列指定不同别名。即使当前页为空，仍可以单独执行 COUNT 获取总数。
 
 ### `fields($fields)` / `setPrefix($prefix = '')`：字段与表名引用
 
@@ -885,7 +902,7 @@ $total = $client->query($counter)[0]['total'];
 - GROUP BY、HAVING、DISTINCT、DISTINCTROW 和 UNION 计数保留查询投影。分组计数用 `fields()` 指定符合当前 SQL 模式的结果列。普通行计数在没有显式投影时使用常量作为内层投影。
 
 - 忽略外层 ORDER BY、LIMIT 和行锁。子查询和 UNION 分支保留各自的 ORDER BY、LIMIT 和绑定参数。外层投影、WHERE、JOIN 和 HAVING 的参数仍按 SQL 顺序绑定。
-- 计数内层 SELECT 省略 `SQL_BUFFER_RESULT`、`HIGH_PRIORITY` 和 `SQL_CALC_FOUND_ROWS`。分页的当前页查询沿用正常 SELECT 的选项。
+- 计数内层 SELECT 省略 `SQL_BUFFER_RESULT` 和 `HIGH_PRIORITY`。分页的当前页查询沿用正常 SELECT 的选项。
 - 计数内层是 MySQL 派生表，每个结果列名都必须唯一。请用 `fields()` 显式选列，并为同名列指定不同的别名。通配符由 MySQL 展开。
 - COUNT 直接按待构建状态编译，调试 SQL 使用构建时的引号模式。需要自定义计数的调用方可显式配置投影和条件，或自行执行计数查询。
 - 方法构建 COUNT SQL 并返回构造器，不直接返回数字；默认结果列名为 `aggregate`。想保留待构建模板时先 `clone`，使用 FROM 子查询时 `$tableName` 传 `null`。

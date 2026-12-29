@@ -566,7 +566,7 @@ $total = $client->query($counter)[0]['total'];
 - GROUP BY、HAVING、DISTINCT、DISTINCTROW 和 UNION 计数保留查询投影。分组计数用 `fields()` 指定符合当前 SQL 模式的结果列。普通行计数在没有显式投影时使用常量作为内层投影。
 
 - 忽略外层 ORDER BY、LIMIT 和行锁。子查询和 UNION 分支保留各自的 ORDER BY、LIMIT 和绑定参数。外层投影、WHERE、JOIN 和 HAVING 的参数仍按 SQL 顺序绑定。
-- 计数内层 SELECT 省略 `SQL_BUFFER_RESULT`、`HIGH_PRIORITY` 和 `SQL_CALC_FOUND_ROWS`。分页的当前页查询沿用正常 SELECT 的选项。
+- 计数内层 SELECT 省略 `SQL_BUFFER_RESULT` 和 `HIGH_PRIORITY`。分页的当前页查询沿用正常 SELECT 的选项。
 - 方法构建 COUNT SQL 并返回 Builder，不直接返回数字；默认结果列名为 `aggregate`。想保留待构建模板时先 `clone`，使用 FROM 子查询时 `$tableName` 传 `null`。
 - 计数内层是 MySQL 派生表，每个结果列名都必须唯一。请用 `fields()` 显式选列，并为同名列指定不同的别名。通配符由 MySQL 展开。
 - 自定义 `$alias` 是 COUNT 的结果列名，按标识符引用。
@@ -646,10 +646,18 @@ $builder->get('getTable');
 $builder->setPrefix('easyswoole_')->get('getTable');
 $builder->setPrefix(''); // 恢复无前缀，避免影响下面的示例
 
-// 添加 SQL_CALC_FOUND_ROWS 选项。下面两个构建结果相同
-$builder->withTotalCount()->where('col1', 1, '>')->get('getTable');
-$builder->setQueryOption('SQL_CALC_FOUND_ROWS')->where('col1', 1, '>')->get('getTable');
-// 切换到第二页，同时关闭总数选项
+// 从符合条件的用户中查询订单，关联列分别起别名。
+$users = QueryBuilder::subQuery('u')->where('active', 1)->get('users', null, 'id');
+$builder->join($users, 'u.id = o.userId')->where('o.status', 'paid')
+    ->orderByDesc('o.id')->limit(0, 20)->withTotalCount();
+// isWithTotalCount() 此时为 true，成功构建或 reset() 后恢复为 false。
+$builder->get('orders o', null, ['o.id AS order_id', 'u.id AS user_id']);
+$counter = $builder->getTotalCountBuilder();
+$rows = $client->query($builder);
+// COUNT 采用 count() 的统计规则，独立绑定参数，按需执行。
+$total = $counter === null ? null : $client->query($counter)[0]['aggregate'];
+
+// 切换到第二页，同时关闭总数统计。本次构建后 getTotalCountBuilder() 返回 null。
 $builder->limit(0, 20)->withTotalCount()->limit(20, 20)->withTotalCount(false)->get('getTable');
 
 // fields。支持一维数组或字符串

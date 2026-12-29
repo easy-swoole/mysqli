@@ -23,7 +23,6 @@ final class QueryCompiler
         'SQL_BIG_RESULT' => ['SELECT'],
         'SQL_BUFFER_RESULT' => ['SELECT'],
         'SQL_NO_CACHE' => ['SELECT'],
-        'SQL_CALC_FOUND_ROWS' => ['SELECT'],
         'QUICK' => ['DELETE'],
         'IGNORE' => ['INSERT', 'UPDATE', 'DELETE'],
     ];
@@ -162,7 +161,7 @@ final class QueryCompiler
         string $quotedAlias,
     ): CompiledQuery {
         // 顶层 SELECT 的专用选项不能带进计数派生表。
-        $options = array_values(array_diff($options, ['SQL_CALC_FOUND_ROWS', 'SQL_BUFFER_RESULT', 'HIGH_PRIORITY']));
+        $options = array_values(array_diff($options, ['SQL_BUFFER_RESULT', 'HIGH_PRIORITY']));
         if ($projection === null) {
             $usesProjection = $parts->groups !== [] || $parts->having !== [] || $parts->unions !== []
                 || array_intersect(['DISTINCT', 'DISTINCTROW'], $options) !== [];

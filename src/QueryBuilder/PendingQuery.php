@@ -11,7 +11,7 @@ namespace EasySwoole\Mysqli\QueryBuilder;
  *   joins: list<array>, whereConditions: list<array>,
  *   unionBranches: list<array>, havingConditions: list<array>,
  *   ordering: array<array-key, array>, groups: list<mixed>, queryOptions: list<string>,
- *   updateColumns: ?array,
+ *   withTotalCount: bool, updateColumns: ?array,
  *   forUpdate: bool, lockInShareMode: bool, selectLockOption: string,
  *   limit: mixed, fields: ?array, indexHints: array{FORCE: list<string>, USE: list<string>, IGNORE: list<string>},
  *   fromSource: null|array{sql: string, params: array, alias: string}
@@ -22,7 +22,7 @@ final class PendingQuery
     public const DEFAULTS = [
         'joins' => [], 'whereConditions' => [], 'unionBranches' => [],
         'havingConditions' => [], 'ordering' => [], 'groups' => [],
-        'queryOptions' => [], 'updateColumns' => null,
+        'queryOptions' => [], 'withTotalCount' => false, 'updateColumns' => null,
         'forUpdate' => false, 'lockInShareMode' => false,
         'selectLockOption' => '', 'limit' => null, 'fields' => null,
         'indexHints' => ['FORCE' => [], 'USE' => [], 'IGNORE' => []],

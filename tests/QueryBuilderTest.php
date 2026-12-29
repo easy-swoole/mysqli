@@ -580,18 +580,23 @@ final class QueryBuilderTest extends TestCase
     public function testWithTotalCountCanBeDisabledWhenChangingPagination(): void
     {
         $builder = $this->builder->distinct()->where('tenantId', 7)->limit(0, 20)->withTotalCount();
-        self::assertSame(['DISTINCT', 'SQL_CALC_FOUND_ROWS'], $builder->getQueryOptions());
+        self::assertTrue($builder->isWithTotalCount());
+        self::assertSame(['DISTINCT'], $builder->getQueryOptions());
 
         self::assertSame($builder, $builder->limit(20, 20)->withTotalCount(false));
+        self::assertFalse($builder->isWithTotalCount());
         self::assertSame(['DISTINCT'], $builder->getQueryOptions());
         $builder->get('orders', columns: 'id');
         self::assertSame('SELECT DISTINCT id FROM `orders` WHERE `tenantId` = ? LIMIT 20, 20',
             $this->normalizedSql($builder));
         self::assertSame([7], $builder->getLastBindParams());
         self::assertSame(['DISTINCT'], $builder->getLastQueryOptions());
+        self::assertNull($builder->getTotalCountBuilder());
 
         $builder->withTotalCount(false)->withTotalCount(true)->get('orders');
-        self::assertSame(['SQL_CALC_FOUND_ROWS'], $builder->getLastQueryOptions());
+        self::assertSame([], $builder->getLastQueryOptions());
+        self::assertSame('SELECT * FROM `orders`', $this->normalizedSql($builder));
+        self::assertNotNull($builder->getTotalCountBuilder());
     }
 
     public function testStatementSpecificClausesCannotLeakIntoOtherStatements(): void

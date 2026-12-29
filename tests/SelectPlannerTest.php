@@ -69,7 +69,11 @@ final class SelectPlannerTest extends TestCase
         self::assertSame([7], $count->getLastBindParams());
 
         $template->get('orders');
-        self::assertStringStartsWith('SELECT SQL_CALC_FOUND_ROWS * FROM `app_orders`', $template->getLastPrepareQuery());
+        self::assertStringStartsWith('SELECT  * FROM `app_orders`', $template->getLastPrepareQuery());
+        $counter = $template->getTotalCountBuilder();
+        self::assertSame([7], $counter->getLastBindParams());
+        self::assertNull($counter->getLastTransactionOp());
+        self::assertStringNotContainsString('FOR UPDATE', $counter->getLastPrepareQuery());
         self::assertMatchesRegularExpression('/ORDER BY id DESC\s+LIMIT 10 FOR UPDATE$/', $template->getLastPrepareQuery());
     }
 
